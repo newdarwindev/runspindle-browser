@@ -7,7 +7,7 @@ import platform
 import subprocess
 import tempfile
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 from tools.browser_visual import (
     CANONICAL,
@@ -113,7 +113,7 @@ def compare(chrome: Path, composition: Path, output: Path) -> dict[str, Any]:
         scenario = next(
             item for item in observations if item["scenario"] == MUTATION_SCENARIO
         )
-        width, height = scenario["viewport"]
+        width, height = cast(list[int], scenario["viewport"])
         mutant = directory / "mutant.html"
         mutant.write_bytes(
             derivative.replace(
