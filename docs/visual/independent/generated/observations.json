@@ -1,0 +1,224 @@
+[
+  {
+    "subject": "reference",
+    "width": 640,
+    "zoom": 2,
+    "base": {
+      "width": 320,
+      "dpr": 2,
+      "scrollWidth": 320,
+      "rows": 8,
+      "media": 0,
+      "text_sha256": "4f53d4d4d9a93278805541b8afc9df896e0e8f45d326953d081aee20fa9b55a5"
+    },
+    "focus": {
+      "name": "Skip to seven component roles",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#roles"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 13.338660564343318,
+      "left": true,
+      "right": true,
+      "scrollWidth": 320,
+      "width": 320,
+      "lines": 4.998989762931035
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz1CCCC6_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 47
+      }
+    ],
+    "png": "643e55aa8842bbd4628e882dd7658be84d67c44699aa5b6c90a5bfd56e6f8d8b"
+  },
+  {
+    "subject": "canonical",
+    "width": 640,
+    "zoom": 2,
+    "base": {
+      "width": 320,
+      "dpr": 2,
+      "scrollWidth": 320,
+      "rows": 23,
+      "media": 0,
+      "text_sha256": "dc3d8f085a469a35312bb133a5db3759849616742d9c880f1c88f66c99f57a1f"
+    },
+    "focus": {
+      "name": "Skip to content",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#main"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 12.076253484739752,
+      "left": true,
+      "right": true,
+      "scrollWidth": 320,
+      "width": 320,
+      "lines": 7.000262920673077
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz266666_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 43
+      }
+    ],
+    "png": "e7620b9f9365b7fc33f29840f100ec1216b7c2a151d02d6e699db5a633a9608d"
+  },
+  {
+    "subject": "umbrella",
+    "width": 640,
+    "zoom": 2,
+    "base": {
+      "width": 320,
+      "dpr": 2,
+      "scrollWidth": 320,
+      "rows": 23,
+      "media": 0,
+      "text_sha256": "dc3d8f085a469a35312bb133a5db3759849616742d9c880f1c88f66c99f57a1f"
+    },
+    "focus": {
+      "name": "Skip to content",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#main"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 12.076253484739752,
+      "left": true,
+      "right": true,
+      "scrollWidth": 320,
+      "width": 320,
+      "lines": 7.000262920673077
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz266666_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 43
+      }
+    ],
+    "png": "e7620b9f9365b7fc33f29840f100ec1216b7c2a151d02d6e699db5a633a9608d"
+  },
+  {
+    "subject": "reference",
+    "width": 1440,
+    "zoom": 2,
+    "base": {
+      "width": 720,
+      "dpr": 2,
+      "scrollWidth": 720,
+      "rows": 8,
+      "media": 0,
+      "text_sha256": "4f53d4d4d9a93278805541b8afc9df896e0e8f45d326953d081aee20fa9b55a5"
+    },
+    "focus": {
+      "name": "Skip to seven component roles",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#roles"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 13.338660564343318,
+      "left": true,
+      "right": true,
+      "scrollWidth": 720,
+      "width": 720,
+      "lines": 3.999191810344828
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz1CCCC6_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 49
+      }
+    ],
+    "png": "8a9e7d3ef10bb1b25b081e38b577846beea950ea23513f283aeb7d1e55b42101"
+  },
+  {
+    "subject": "canonical",
+    "width": 1440,
+    "zoom": 2,
+    "base": {
+      "width": 720,
+      "dpr": 2,
+      "scrollWidth": 720,
+      "rows": 23,
+      "media": 0,
+      "text_sha256": "dc3d8f085a469a35312bb133a5db3759849616742d9c880f1c88f66c99f57a1f"
+    },
+    "focus": {
+      "name": "Skip to content",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#main"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 12.076253484739752,
+      "left": true,
+      "right": true,
+      "scrollWidth": 720,
+      "width": 720,
+      "lines": 3.0001126802884612
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz326666_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 45
+      }
+    ],
+    "png": "2e7fb2026e8abbec2b028cb00e0dbe9b17632660de83f075cc40a767d21ea572"
+  },
+  {
+    "subject": "umbrella",
+    "width": 1440,
+    "zoom": 2,
+    "base": {
+      "width": 720,
+      "dpr": 2,
+      "scrollWidth": 720,
+      "rows": 23,
+      "media": 0,
+      "text_sha256": "dc3d8f085a469a35312bb133a5db3759849616742d9c880f1c88f66c99f57a1f"
+    },
+    "focus": {
+      "name": "Skip to content",
+      "outline": "solid",
+      "kind": "A",
+      "href": "#main"
+    },
+    "long": {
+      "glyphs": true,
+      "contrast": 12.076253484739752,
+      "left": true,
+      "right": true,
+      "scrollWidth": 720,
+      "width": 720,
+      "lines": 3.0001126802884612
+    },
+    "fonts": [
+      {
+        "familyName": ".SF NS",
+        "postScriptName": ".SFNS-Regular_wdth_opsz326666_GRAD_wght2BC0000",
+        "isCustomFont": false,
+        "glyphCount": 45
+      }
+    ],
+    "png": "2e7fb2026e8abbec2b028cb00e0dbe9b17632660de83f075cc40a767d21ea572"
+  }
+]
