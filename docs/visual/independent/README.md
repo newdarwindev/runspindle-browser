@@ -69,3 +69,10 @@ git -C "$COMPOSITION" show 9506cbccd0a0d5d889ba8fbfc8c7d089e2ed6681:docs/marketi
 node docs/visual/independent/zoom-review.cjs "$CHROME" "$PLAYWRIGHT" "$SCRATCH/umbrella.html" "$SCRATCH/review"
 diff -rq docs/visual/independent/generated "$SCRATCH/review"
 ```
+
+The static quality gate also needs the Node dependencies pinned in
+`tools/quality-node/package-lock.json`. The lock matches the existing
+[Runspindle quality tool pins](https://github.com/newdarwindev/runspindle-tether/blob/7eecb33b2642b7c5d38b99d385afe1f09b2d4ed6/tools/quality-node/package-lock.json).
+From the repository root, populate the directory from a prepared npm cache
+with `npm ci --offline --ignore-scripts --prefix tools/quality-node` before
+running `python3 tools/static_quality.py` with the pinned Python tools installed.
