@@ -1,3 +1,4 @@
+/* global require, __dirname, document, innerWidth, devicePixelRatio, getComputedStyle, HTMLElement */
 const fs = require("node:fs"),
   path = require("node:path"),
   os = require("node:os"),
@@ -19,6 +20,7 @@ const playwright = fs.realpathSync(playwrightPath);
 assert.equal(require(path.join(playwright, "package.json")).version, "1.58.2");
 const { chromium } = require(playwright);
 const toolchain = require("./toolchain.json");
+/** @param {string} file */
 function fileHash(file) {
   return crypto
     .createHash("sha256")
@@ -51,6 +53,7 @@ const subjects = {
   canonical: path.join(repo, "docs/product/browser.html"),
   umbrella: fs.realpathSync(umbrellaPage),
 };
+/** @type {Record<string, string>} */
 const pins = {
   canonical: "cb3850490c4cd430ef58490ad997c0d205205d170869c937d757eaed12a13da7",
   reference: "b4ce70e9a6c0d3f319bf396e4d2cb456a53e0ee6eda8d5d76a52429c3604fe2d",
@@ -98,13 +101,16 @@ const results = [];
     try {
       const page = ctx.pages()[0];
       for (const [subject, file] of Object.entries(subjects)) {
-        const allowed = pathToFileURL(file).href,
-          deny = [];
-        await ctx.route("**/*", (route) => {
+        const allowed = pathToFileURL(file).href;
+        /** @type {string[]} */
+        const deny = [];
+        /** @param {{request(): {url(): string, resourceType(): string}, continue(): Promise<void>, abort(): Promise<void>}} route */
+        const checkRequest = (route) => {
           if (route.request().url() === allowed) return route.continue();
           deny.push(route.request().resourceType());
           return route.abort();
-        });
+        };
+        await ctx.route("**/*", checkRequest);
         await page.goto(allowed, { waitUntil: "load" });
         await page.evaluate(() => document.fonts.ready);
         const api = await ctx.newCDPSession(page);
@@ -115,9 +121,14 @@ const results = [];
           const container =
             document.querySelector("#architecture-island") ||
             document.querySelector("#roles");
+          if (!(container instanceof HTMLElement)) {
+            throw new Error("Architecture content missing");
+          }
           const check = [
             ...container.querySelectorAll("h2,h3,li,p,dt,dd,figcaption"),
-          ].filter((n) => n.getBoundingClientRect().width);
+          ]
+            .filter((n) => n instanceof HTMLElement)
+            .filter((n) => n.getBoundingClientRect().width);
           return {
             width: innerWidth,
             dpr: devicePixelRatio,
@@ -135,12 +146,17 @@ const results = [];
         assert.ok(base.rows >= 5);
         assert.equal(base.media, 0);
         await page.keyboard.press("Tab");
-        let focus = await page.evaluate(() => ({
-          name: document.activeElement.innerText,
-          outline: getComputedStyle(document.activeElement).outlineStyle,
-          kind: document.activeElement.tagName,
-          href: document.activeElement.getAttribute("href"),
-        }));
+        const focus = await page.evaluate(() => {
+          const link = document.activeElement;
+          if (!(link instanceof HTMLElement))
+            throw new Error("Skip focus missing");
+          return {
+            name: link.innerText,
+            outline: getComputedStyle(link).outlineStyle,
+            kind: link.tagName,
+            href: link.getAttribute("href"),
+          };
+        });
         assert.equal(focus.kind, "A");
         assert.ok(!["", "none"].includes(focus.outline));
         await page.keyboard.press("Enter");
@@ -150,17 +166,19 @@ const results = [];
             document.querySelector("#map-entry h3") ||
             document.querySelector("#roles h3") ||
             document.querySelector("#roles strong");
-          if (!target) return { absent: true };
+          const card = target?.parentElement;
+          if (!target || !card) return { absent: true };
           target.textContent +=
             " — synthetic extended ownership and observation boundary for the same authorized workspace and selected session";
           target.scrollIntoView({ block: "center" });
           const a = target.getBoundingClientRect(),
-            b = target.parentElement.getBoundingClientRect();
+            b = card.getBoundingClientRect();
           const range = document.createRange();
           range.selectNodeContents(target);
           let fg = getComputedStyle(target).color;
-          let n = target,
-            bg;
+          /** @type {Element | null} */
+          let n = target;
+          let bg;
           while (n) {
             let v = getComputedStyle(n).backgroundColor;
             if (v != "rgba(0, 0, 0, 0)" && v != "transparent") {
@@ -169,16 +187,22 @@ const results = [];
             }
             n = n.parentElement;
           }
-          const lum = (v) =>
-              v
-                .match(/[0-9.]+/g)
-                .slice(0, 3)
-                .map((x) => Number(x) / 255)
-                .map((x) =>
-                  x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4,
-                )
-                .reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0),
-            cs = [lum(fg), lum(bg || "rgb(255,255,255)")].sort((a, b) => b - a);
+          /** @param {string} v */
+          const lum = (v) => {
+            const channels = v.match(/[0-9.]+/g);
+            if (!channels || channels.length < 3)
+              throw new Error("Invalid RGB color");
+            return channels
+              .slice(0, 3)
+              .map((x) => Number(x) / 255)
+              .map((x) =>
+                x <= 0.04045 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4,
+              )
+              .reduce((a, x, i) => a + x * [0.2126, 0.7152, 0.0722][i], 0);
+          };
+          const cs = [lum(fg), lum(bg || "rgb(255,255,255)")].sort(
+            (a, b) => b - a,
+          );
           const glyphs = [...range.getClientRects()].every(
             (r) => r.left >= b.left - 0.5 && r.right <= b.right + 0.5,
           );
