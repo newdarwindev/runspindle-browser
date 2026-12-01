@@ -19,6 +19,49 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
 
+def source_hashes() -> dict[str, str]:
+    return {
+        name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest()
+        for name in (
+            "browser_testing/account_e2e.py",
+            "browser_runtime/autosave.py",
+            "browser_runtime/openbao.py",
+            "tests/test_account_e2e.py",
+            "tests/test_account_openbao.py",
+            "tools/qualify_account_e2e.py",
+        )
+    }
+
+
+def evidence_class(component_only: bool) -> str:
+    if component_only:
+        return "isolated_OpenBao_synthetic_capture_authority"
+    return "isolated_real_upstreams_synthetic_authority_and_site"
+
+
+def passed_mode(receipt: object, optimization: int, component_only: bool) -> bool:
+    expected: dict[str, object] = {
+        "status": "passed",
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "private_output_canary_detected": False,
+        "optimization": optimization,
+        "evidence_class": evidence_class(component_only),
+        "error_locations": [],
+    }
+    # Python considers False equal to 0. Keep the receipt's JSON types exact.
+    return (
+        isinstance(receipt, dict)
+        and receipt.keys() == expected.keys()
+        and all(
+            type(receipt[key]) is type(value) and receipt[key] == value
+            for key, value in expected.items()
+        )
+    )
+
+
 def worker() -> int:
     from browser_testing.account_e2e import qualify
 
@@ -46,9 +89,7 @@ def worker() -> int:
         "skipped": len(result.skipped),
         "private_output_canary_detected": leaked,
         "optimization": sys.flags.optimize,
-        "evidence_class": "isolated_OpenBao_synthetic_capture_authority"
-        if component_only
-        else "isolated_real_upstreams_synthetic_authority_and_site",
+        "evidence_class": evidence_class(component_only),
     }
     receipt["error_locations"] = [
         {
@@ -127,7 +168,16 @@ def main() -> int:
         try:
             raw, _ = process.communicate(timeout=120)
             if len(raw) <= 16384:
-                receipt = json.loads(raw)
+                report = json.loads(raw)
+                if isinstance(report, dict) and report.get("status") in (
+                    "failed",
+                    "blocked",
+                ):
+                    receipt = report
+                elif process.returncode == 0 and passed_mode(
+                    report, int(optimized), args.openbao_only
+                ):
+                    receipt = report
         except (subprocess.TimeoutExpired, ValueError):
             pass
         finally:
@@ -140,17 +190,6 @@ def main() -> int:
                     pass
                 process.wait(timeout=5)
         outcomes.append(receipt)
-    hashes = {
-        p: hashlib.sha256((ROOT / p).read_bytes()).hexdigest()
-        for p in (
-            "browser_testing/account_e2e.py",
-            "browser_runtime/autosave.py",
-            "browser_runtime/openbao.py",
-            "tests/test_account_e2e.py",
-            "tests/test_account_openbao.py",
-            "tools/qualify_account_e2e.py",
-        )
-    }
     print(
         json.dumps(
             {
@@ -158,7 +197,7 @@ def main() -> int:
                 if all(x.get("status") == "passed" for x in outcomes)
                 else "failed",
                 "modes": outcomes,
-                "source_hashes": hashes,
+                "source_hashes": source_hashes(),
                 "production_authority": "not_qualified",
                 "ci_admission": "not_qualified",
             }
