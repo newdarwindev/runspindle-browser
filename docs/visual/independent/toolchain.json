@@ -1,0 +1,20 @@
+{
+  "os": {
+    "platform": "darwin",
+    "build": "26B123",
+    "arch": "arm64"
+  },
+  "browser_version": "158.0.8127.38",
+  "browser_launcher_sha256": "b0bdfb1f413a3efca68fc28c4d078d2e2145fe2668ae20feadbd2109aa058101",
+  "chrome_framework_sha256": "9bc47321e4697cc4c6a7e3a372f572276a1f309a10398eac78fab6a45d0cc21d",
+  "node": "v26.13.0",
+  "node_sha256": "49635e701bc39f1e69b82a74346fbbbca1a4709a2680ade896ef6cf14f51f8e4",
+  "playwright": "1.58.2",
+  "local_fonts": {
+    "SFNS.ttf": "44890958f3e0b997028121ed7c7a789f3f5cce227c7a93ce8f86ec0db26da571",
+    "SFNSItalic.ttf": "8f6a91c3340283d7653eda26bdc8ef9a3e7b31b5af20175348e9372d6836ffa0",
+    "Supplemental/Arial.ttf": "525979822591a3447cfc49d943d6f7683508e25543407871c0ed8fed05fd2bd9",
+    "Supplemental/Arial Bold.ttf": "d72db21f9242aedd6b917d8549ad5921766b24d5f8d0becfda2ff4c620b3c2e0",
+    "Supplemental/Georgia.ttf": "4f54eb299fccea7f103edeb0d92437359bfd4441811d53222b82b335369f6218"
+  }
+}
