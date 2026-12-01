@@ -23,7 +23,7 @@ CANARY = "PRIVATE_CANARY_URL_TOKEN"
 class PartitionDiagnosticsTests(unittest.TestCase):
     def test_component_timings_keep_only_bounded_numeric_diagnostics(self) -> None:
         good = {"id": "python-tests", "wall_seconds": 1.25, "child_cpu_seconds": 0.5}
-        checks = [
+        checks: list[dict[str, Any]] = [
             {**good, "reason": CANARY, "exit_code": 1, "status": "failed"},
             {**good, "id": "unsafe/" + CANARY},
             {**good, "wall_seconds": float("nan")},

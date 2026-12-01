@@ -386,7 +386,7 @@ def component_timings(checks: list[dict[str, Any]]) -> Iterator[str]:
         if not isinstance(identity, str) or not hygiene.SAFE_ID.fullmatch(identity):
             continue
         if not all(
-            type(value) in (int, float)
+            (type(value) is int or type(value) is float)
             and 0 <= value <= 86400
             and math.isfinite(value)
             for value in (wall, cpu)
