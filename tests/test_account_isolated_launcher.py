@@ -8,11 +8,29 @@ import sys
 import tempfile
 import unittest
 from collections.abc import Callable
+from contextlib import redirect_stdout
+from copy import deepcopy
+from io import StringIO
 from pathlib import Path
 from typing import Any, cast
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
+from tools import qualify_account_e2e as qualification
 from tools import run_isolated_account_e2e as launcher
+
+
+def full_receipt() -> dict[str, Any]:
+    # The receipt published after the bounded Strix run supplies independent mode data.
+    historical = json.loads(
+        (launcher.ROOT / "docs/account-launcher-strix-evidence.json").read_text()
+    )
+    return {
+        "status": "passed",
+        "modes": historical["modes"],
+        "source_hashes": qualification.source_hashes(),
+        "production_authority": "not_qualified",
+        "ci_admission": "not_qualified",
+    }
 
 
 class LauncherTests(unittest.TestCase):
@@ -67,9 +85,34 @@ class LauncherTests(unittest.TestCase):
                 p,
             )
 
+    def test_worker_exit_and_expected_mode_are_both_required(self) -> None:
+        modes = full_receipt()["modes"]
+        for returncode, report, exit_expected in (
+            (0, modes[0], 0),
+            (1, modes[0], 1),
+            (0, modes[1], 1),
+            (0, {"status": "passed"}, 1),
+        ):
+            output = StringIO()
+            workers = [Mock(returncode=returncode), Mock(returncode=0)]
+            workers[0].communicate.return_value = (json.dumps(report).encode(), None)
+            workers[1].communicate.return_value = (json.dumps(modes[1]).encode(), None)
+            with (
+                self.subTest(returncode=returncode, report=report),
+                patch.object(sys, "argv", ["qualify", "--bao", "/unused"]),
+                patch.dict(os.environ),
+                patch("browser_testing.account_e2e.qualify"),
+                patch.object(subprocess, "Popen", side_effect=workers),
+                redirect_stdout(output),
+            ):
+                self.assertEqual(qualification.main(), exit_expected)
+                self.assertEqual(
+                    json.loads(output.getvalue())["status"],
+                    "passed" if exit_expected == 0 else "failed",
+                )
+
     def test_main_redacts_upstream_failures(self) -> None:
         import io
-        from contextlib import redirect_stdout
 
         output = io.StringIO()
         with (
@@ -174,13 +217,39 @@ class LifecycleTests(unittest.TestCase):
             self.assertEqual(signal.getsignal(sig), previous)
 
     def test_confirmed_exit_never_signals_reaped_pid(self) -> None:
+        with patch.object(Path, "read_bytes", return_value=b"synthetic dependency"):
+            report = full_receipt()
         with patch.object(os, "killpg") as kill:
-            self.assertIsNone(self.invoke('print(\'{"status":"passed"}\')'))
+            self.assertIsNone(self.invoke(f"print({json.dumps(report)!r})"))
             kill.assert_not_called()
+
+    def test_incomplete_or_wrong_class_receipts_fail_closed(self) -> None:
+        with patch.object(Path, "read_bytes", return_value=b"synthetic dependency"):
+            report = full_receipt()
+        cases = [
+            {"status": "passed"},
+            dict(report, modes=[report["modes"][0]] * 2),
+            dict(report, modes=report["modes"][:1]),
+            dict(report, source_hashes={}),
+        ]
+        for field, value in (
+            ("tests", 1),
+            ("skipped", 1),
+            ("failures", False),
+            ("private_output_canary_detected", True),
+            ("evidence_class", "isolated_OpenBao_synthetic_capture_authority"),
+        ):
+            broken = deepcopy(report)
+            broken["modes"][1][field] = value
+            cases.append(broken)
+        for invalid_report in cases:
+            with self.subTest(report=invalid_report):
+                self.assertIs(
+                    self.invoke(f"print({json.dumps(invalid_report)!r})"), ValueError
+                )
 
     def test_uncertain_wait_retains_staging(self) -> None:
         import shutil
-        from unittest.mock import Mock
 
         child = Mock(returncode=None, pid=12345)
         child.wait.side_effect = subprocess.TimeoutExpired("synthetic", 10)
