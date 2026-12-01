@@ -113,7 +113,9 @@ def compare(chrome: Path, composition: Path, output: Path) -> dict[str, Any]:
         scenario = next(
             item for item in observations if item["scenario"] == MUTATION_SCENARIO
         )
-        width, height = scenario["viewport"]
+        _, width, height = next(
+            viewport for viewport in VIEWPORTS if viewport[0] == MUTATION_SCENARIO
+        )
         mutant = directory / "mutant.html"
         mutant.write_bytes(
             derivative.replace(
