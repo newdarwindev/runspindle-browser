@@ -21,6 +21,7 @@ from typing import NoReturn
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from browser_testing.account_e2e import BAO_SHA256, CHROMIUM_PINS  # noqa: E402
+from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
 
 BWRAP_SHA256 = "263a40b4dca7b24d47c05bf2f64d05093dbefa8577c556c9a185040a173bf7b8"
 CERTUTIL_SHA256 = "d5bf6c43189c977e2be9cdf50e1ae0f298585f43ed49cff459734e8a044a41ff"
@@ -178,7 +179,22 @@ def run(bao: Path, chromium: Path, certutil: Path) -> dict[str, object]:
         if process.returncode != 0 or error or len(raw) > 16384:
             raise ValueError("isolated worker failed")
         receipt = json.loads(raw)
-        if type(receipt) is not dict or receipt.get("status") != "passed":
+        if not isinstance(receipt, dict):
+            raise ValueError("isolated receipt rejected")
+        modes = receipt.get("modes")
+        if not (
+            isinstance(modes, list)
+            and len(modes) == 2
+            and all(passed_mode(mode, index, False) for index, mode in enumerate(modes))
+            and receipt
+            == {
+                "status": "passed",
+                "modes": modes,
+                "source_hashes": source_hashes(),
+                "production_authority": "not_qualified",
+                "ci_admission": "not_qualified",
+            }
+        ):
             raise ValueError("isolated receipt rejected")
         if any(
             hashlib.sha256(p.read_bytes()).hexdigest() != before[str(p)] for p in paths
