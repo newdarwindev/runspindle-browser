@@ -629,6 +629,8 @@ class LoginCapture:
         require(
             frame.get("id") == target.frame
             and frame.get("securityOrigin") == target.frame_origin
+            and type(frame.get("url")) is str
+            and frame["url"].startswith(target.frame_origin + "/")
         )
 
     def submit(self, expected_page: str) -> str | None:

@@ -138,17 +138,37 @@ class Authority:
         if not (self.active and self.allowed and grant == self.grant):
             return False
         if not self.require_attempt:
-            return True
+            return grant.target.binding.operation == "reuse"
         attempt = self.expected_attempt
         if attempt is None:
             return False
         try:
-            return identity(self.browser) == (grant.target.binding.account, attempt)
+            if not self._frame_in_scope(grant):
+                return False
+            observed = identity(self.browser)
+            return self._frame_in_scope(grant) and observed == (
+                grant.target.binding.account,
+                attempt,
+            )
         except (RuntimeError, ValueError):
             return False
 
+    def _frame_in_scope(self, grant: Grant) -> bool:
+        frame = self.browser.observe_frame()
+        origin = grant.target.frame_origin
+        return (
+            frame.get("id") == grant.target.frame
+            and frame.get("securityOrigin") == origin
+            and type(frame.get("url")) is str
+            and frame["url"].startswith(origin + "/")
+        )
+
     def consent(self, grant: Grant) -> int | None:
-        return self.expected if self.opted_in and self.current(grant) else None
+        return (
+            self.expected
+            if self.require_attempt and self.opted_in and self.current(grant)
+            else None
+        )
 
 
 @unittest.skipUnless(

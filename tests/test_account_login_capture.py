@@ -24,7 +24,7 @@ SECRET = "SYNTHETIC_OFFLINE_PASSWORD"
 class LoginCaptureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.browser = create_autospec(AccountBrowser, instance=True)
-        self.frame = {"id": "main", "securityOrigin": ORIGIN}
+        self.frame = {"id": "main", "securityOrigin": ORIGIN, "url": ORIGIN + "/private"}
         self.browser.observe_frame.return_value = self.frame
         self.browser.submit_login.return_value = (USER, SECRET, ATTEMPT)
         self.browser.request.return_value = [
@@ -71,6 +71,11 @@ class LoginCaptureTests(unittest.TestCase):
                 {**self.frame, "securityOrigin": "https://other.invalid"},
                 False,
             ),
+            (
+                {"user": USER, "attempt": ATTEMPT},
+                {**self.frame, "url": "https://other.invalid/private"},
+                False,
+            ),
             ({"user": USER, "attempt": ATTEMPT}, self.frame, True),
         ):
             with self.subTest(observed=observed, frame=frame, expired=expired):
@@ -83,6 +88,7 @@ class LoginCaptureTests(unittest.TestCase):
                     )
                 self.browser.observe_frame.return_value = frame
                 self.browser.request.return_value = [200, json.dumps(observed)]
+                self.browser.request.reset_mock()
                 effects, writer, capture = Mock(), Mock(), Mock()
                 helper = Autosave(
                     effects,
@@ -95,6 +101,26 @@ class LoginCaptureTests(unittest.TestCase):
                 effects.execute.assert_not_called()
                 writer.write.assert_not_called()
                 capture.assert_not_called()
+                if frame != self.frame:
+                    self.browser.request.assert_not_called()
+
+    def test_read_only_reuse_authority_cannot_admit_autosave(self) -> None:
+        authority = Authority(
+            self.browser, ORIGIN, "reuse", "second", require_attempt=False
+        )
+        effects, writer, capture = Mock(), Mock(), Mock()
+        helper = Autosave(
+            effects,
+            authority=authority,
+            writer=writer,
+            consent=authority.consent,
+            capture=capture,
+        )
+        self.assertEqual(helper.run(authority.ticket), "not_saved")
+        effects.execute.assert_not_called()
+        capture.assert_not_called()
+        writer.write.assert_not_called()
+        self.browser.request.assert_not_called()
 
     def test_session_change_after_capture_prevents_vault_write(self) -> None:
         authority = Authority(self.browser, ORIGIN, "save", "first")
@@ -153,6 +179,7 @@ class LoginCaptureTests(unittest.TestCase):
             (replace(grant, deadline=grant.deadline - 1), self.frame),
             (grant, {**self.frame, "id": "other"}),
             (grant, {**self.frame, "securityOrigin": "https://other.invalid"}),
+            (grant, {**self.frame, "url": "https://other.invalid/private"}),
         ):
             self.browser.observe_frame.return_value = self.frame
             capture = LoginCapture(self.browser, grant, True)

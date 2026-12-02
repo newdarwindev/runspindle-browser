@@ -116,6 +116,10 @@ recorded separately. Actual credentials, extension permissions, workload
 credentials, deployment and live qualification require their own authorization.
 No new recurring services or backups are created.
 
+Before an authenticated readback, both fixture capture and authority verify the
+top-level frame URL and security origin against the approved origin. The
+credential-use fixture cannot grant save consent.
+
 Trusted callbacks must be bounded and non-reentrant. Clocks and observation
 callbacks must behave as observations, not mutate authority. The final
 browser/consent validation follows vault scope and token callbacks and checks
