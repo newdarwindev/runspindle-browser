@@ -1,0 +1,61 @@
+{
+  "issue": "newdarwindev/runspindle-browser#1",
+  "evidence_class": "synthetic_component_campaign",
+  "observed_at_utc": "2026-12-02T17:18:26Z",
+  "source_commit": "244ff466f937ebadf9d4798fbfdd0e2a1b6d6f79",
+  "fixture_manifest": {
+    "tests/test_control_leases.py": "7174deb136a927a09a0399666ef9994ce5b720c01758fd1ab6cc628fa8083a17",
+    "tests/test_issue1_integrated.py": "b2049e226547b240bf0d67cedd12cfd3a556e4f5d3364d9da7f8f7053569dca5",
+    "browser_runtime/control_leases.py": "3e443cb7e097b31fca1a76948d96ca3de65e3faec739ad0b87ed4da254be034b",
+    "browser_testing/vault.py": "306a6901b31d9f733623e0d5e04d2299690c4ee89487b560ec4e2961d32821dc",
+    "browser_runtime/profile_store.py": "36cb2b794faa7162adc8900e28c74e666aeda14649ce1d11a7b5465549189098",
+    "browser_testing/http_effect_site.py": "e09a3ef9c1493d05f2cf37c9edc81ada44b358eba82ffbd31980d540c8c8943b",
+    "requirements-profile.txt": "96f356c53e8b8c4fb2f8dca5d1a31036148e3004996467a55b238291812ae252"
+  },
+  "configuration": {
+    "python": "3.14.10",
+    "sqlite": "3.54.1",
+    "cryptography": "50.0.2",
+    "temporary_root": "/private/tmp",
+    "seed": "fixed fixtures; no random seed",
+    "external_network": "no real provider or website; selected HTTP fixture binds loopback only"
+  },
+  "scenario": {
+    "id": "browser1.viewer-close-timeout-restart",
+    "test": "tests.test_control_leases.ControlLeaseTests.test_timed_out_viewer_closure_stays_pending_after_restart",
+    "assertions": [
+      "timeout after synthetic viewer closure cannot activate handback",
+      "reopened durable lease denies agent and human commands",
+      "unknown transfer is never refenced or replayed",
+      "displayed error omits private timeout canary and effect count stays zero"
+    ],
+    "status": "passed"
+  },
+  "integrated_scenario": {
+    "id": "browser1.site-vault-viewer-lease-effect",
+    "test": "tests.test_issue1_integrated.IntegratedIssue1Tests.test_navigation_viewer_handoff_and_pending_close_share_one_site",
+    "assertions": [
+      "scripted top origin redirect and account switch deny before vault read",
+      "frame navigation after vault read denies injection",
+      "passive viewer status cannot submit; stale agent cannot submit after takeover",
+      "one interactive human command reaches the independent loopback HTTP ledger",
+      "viewer closure timeout leaves both holders fenced in a fresh process without another HTTP effect",
+      "durable lease, journal and site files contain no synthetic secret canary"
+    ],
+    "status": "passed"
+  },
+  "campaign": {
+    "command": "TMPDIR=/private/tmp python3.14 -m unittest discover -s tests -q",
+    "optimized_command": "Repeat command with -O before -m unittest",
+    "normal": {"tests": 670, "skipped": 10, "status": "passed"},
+    "optimized": {"tests": 670, "skipped": 10, "status": "passed"},
+    "structural": "passed",
+    "static": "failed: three account-login diagnostics on current main; new viewer test formatting corrected",
+    "python_3_13_profile": "blocked: cryptography unavailable in that interpreter"
+  },
+  "remaining": {
+    "combined_fake_viewer_command_and_origin_site": "passed: scripted observations, fake vault and distinct passive/interactive viewer capabilities use one owned loopback site and durable lease/effect stores",
+    "pinned_openbao_pinchtab_kasmvnc_conformance": "blocked: PinchTab/KasmVNC adapters and isolated upstream qualification absent",
+    "live_acceptance": "not_run"
+  }
+}
