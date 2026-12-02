@@ -168,6 +168,28 @@ class FailureDiagnosticTests(unittest.TestCase):
             self.assertIn("reported_tests=" + known + " (unverified)", output[0])
             self.assertNotIn("PRIVATE", output[0])
             self.assertNotIn(directory, output[0])
+            probe = root / "diagnostic.py"
+            for suffix, expected in (
+                ("", [known]),
+                (".test_declared", [known]),
+                (".test_forged", None),
+            ):
+                with self.subTest(suffix=suffix):
+                    header = (
+                        f"FAIL: test_declared (test_runtime_probe.Probe{suffix}) "
+                        "(message='PRIVATE_CANARY')"
+                    )
+                    probe.write_text(f"print({header!r})\nraise SystemExit(1)\n")
+                    reported = hygiene.run_entry(
+                        root,
+                        {
+                            "id": "python-tests",
+                            "command": ["python3", str(probe), "unittest"],
+                        },
+                    )
+                    self.assertEqual(reported["exit_code"], 1)
+                    self.assertEqual(reported.get("reported_unittest_cases"), expected)
+                    self.assertNotIn("PRIVATE", json.dumps(reported))
 
     def test_renderer_rejects_tampered_report_fields(self) -> None:
         for diagnostic in (

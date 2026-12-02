@@ -180,8 +180,8 @@ DIAGNOSTIC_CODES = {
 REPORTED_PROVENANCE = "child_output_unverified"
 UNITTEST_CASE = re.compile(
     r"(?m)^(?:FAIL|ERROR): (test_[a-zA-Z0-9_]{1,75}) "
-    r"\((test_[a-zA-Z0-9_]{1,75}\.[a-zA-Z_][a-zA-Z0-9_]{0,79}"
-    r"\.\1)\)(?= |$)"
+    r"\((test_[a-zA-Z0-9_]{1,75}\.[a-zA-Z_][a-zA-Z0-9_]{0,79})"
+    r"(?:\.\1)?\)(?= |$)"
 )
 UNITTEST_ID = re.compile(
     r"(test_[a-zA-Z0-9_]{1,75})\.([a-zA-Z_][a-zA-Z0-9_]{0,79})"
@@ -520,7 +520,9 @@ def run_entry(root: Path, entry: dict[str, Any]) -> dict[str, Any]:
             receipt.update(quality_tool_failure(output))
         if "unittest" in entry["command"]:
             if receipt["status"] == "failed":
-                cases = [match[2] for match in UNITTEST_CASE.finditer(output)]
+                cases = [
+                    f"{match[2]}.{match[1]}" for match in UNITTEST_CASE.finditer(output)
+                ]
                 observed = committed_unittest_cases(root, cases)
                 if observed:
                     receipt["reported_unittest_cases"] = observed
