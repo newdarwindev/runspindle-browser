@@ -102,12 +102,23 @@ Repeat with `-O` to exercise the same runtime checks with Python assertions disa
 This is additive to Browser #6/#13 (credential use), #7/#14 (profiles), #9/#16
 (control), and #1 (fixtures); it closes none of their broader acceptance gates.
 The opt-in account E2E fixture adds real Chromium and pinned disposable OpenBao
-with a controlled HTTPS account site. Its capture/authority/operation-owner
-adapters remain test fixtures, not production identity or persistence. Native
-qualification and independent source review are recorded separately. Actual
-credentials, extension permissions, workload credentials, deployment and live
-qualification require their own authorization. No new recurring services or
-backups are created.
+with a controlled HTTPS account site. The site binds a single-use login attempt
+to the resulting authenticated session. The capture helper checks that the
+same browser and scoped frame report the submitted attempt and approved account
+before passing the password to Autosave. A prior session for the same account
+cannot authorize saving a failed retry. The fixture authority rechecks that
+account and attempt at each save fence, including before a provider write. Offline
+negative cases require zero effect admission, capture and writes for a different
+account or attempt, changed frame origin and expired grant. Its capture,
+authority and operation-owner adapters remain test fixtures, not production
+identity or persistence. Native qualification and independent source review are
+recorded separately. Actual credentials, extension permissions, workload
+credentials, deployment and live qualification require their own authorization.
+No new recurring services or backups are created.
+
+Before an authenticated readback, both fixture capture and authority verify the
+top-level frame URL and security origin against the approved origin. The
+credential-use fixture cannot grant save consent.
 
 Trusted callbacks must be bounded and non-reentrant. Clocks and observation
 callbacks must behave as observations, not mutate authority. The final
