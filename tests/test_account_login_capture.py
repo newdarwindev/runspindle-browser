@@ -13,7 +13,7 @@ from browser_runtime.autosave import Autosave, Login
 from browser_runtime.credentials import Grant, Target
 from browser_runtime.effects import Binding
 from browser_testing.account_e2e import AccountBrowser, LoginCapture
-from test_account_e2e import Authority
+from tests.test_account_e2e import Authority
 
 ORIGIN = "https://127.0.0.1:4444"
 USER = "synthetic-account"
@@ -24,7 +24,11 @@ SECRET = "SYNTHETIC_OFFLINE_PASSWORD"
 class LoginCaptureTests(unittest.TestCase):
     def setUp(self) -> None:
         self.browser = create_autospec(AccountBrowser, instance=True)
-        self.frame = {"id": "main", "securityOrigin": ORIGIN, "url": ORIGIN + "/private"}
+        self.frame = {
+            "id": "main",
+            "securityOrigin": ORIGIN,
+            "url": ORIGIN + "/private",
+        }
         self.browser.observe_frame.return_value = self.frame
         self.browser.submit_login.return_value = (USER, SECRET, ATTEMPT)
         self.browser.request.return_value = [
@@ -62,7 +66,9 @@ class LoginCaptureTests(unittest.TestCase):
         self.browser.submit_login.assert_not_called()
         self.browser.request.assert_not_called()
 
-    def test_fence_denies_identity_scope_and_expiry_before_effect_admission(self) -> None:
+    def test_fence_denies_identity_scope_and_expiry_before_effect_admission(
+        self,
+    ) -> None:
         for observed, frame, expired in (
             ({"user": "other-account", "attempt": ATTEMPT}, self.frame, False),
             ({"user": USER, "attempt": "b" * 48}, self.frame, False),
