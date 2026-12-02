@@ -102,7 +102,11 @@ Repeat with `-O` to exercise the same runtime checks with Python assertions disa
 This is additive to Browser #6/#13 (credential use), #7/#14 (profiles), #9/#16
 (control), and #1 (fixtures); it closes none of their broader acceptance gates.
 The opt-in account E2E fixture adds real Chromium and pinned disposable OpenBao
-with a controlled HTTPS account site. Its capture/authority/operation-owner
+with a controlled HTTPS account site. The site binds a single-use login attempt
+to the resulting authenticated session. The capture helper checks that the
+same browser and scoped frame report the submitted attempt and approved account
+before passing the password to Autosave. A prior session for the same account
+cannot authorize saving a failed retry. Its capture/authority/operation-owner
 adapters remain test fixtures, not production identity or persistence. Native
 qualification and independent source review are recorded separately. Actual
 credentials, extension permissions, workload credentials, deployment and live

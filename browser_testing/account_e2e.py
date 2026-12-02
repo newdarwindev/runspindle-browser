@@ -10,6 +10,7 @@ import hashlib
 import http.server
 import json
 import os
+import re
 import secrets
 import shutil
 import signal
@@ -25,7 +26,9 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, cast
 
-from browser_runtime.openbao import HTTPS
+from browser_runtime.autosave import Login
+from browser_runtime.credentials import Grant
+from browser_runtime.openbao import HTTPS, pairs
 from tools.browser_cdp import DevTools
 
 BAO_SHA256 = "9c5f36287c673f386e1533e9c044169a248e4ee50dd54810fa766e95bd41b788"
@@ -184,7 +187,9 @@ class AccountSite:
 
     def __init__(self, certificate: str | Path, key: str | Path) -> None:
         self.accounts: dict[str, tuple[bytes, bytes]] = {}
-        self.sessions: dict[str, str] = {}
+        self.sessions: dict[str, tuple[str, str]] = {}
+        self.attempts: set[str] = set()
+        self.attempt_lock = threading.Lock()
         self.actions: dict[str, str] = {}
         self.login_attempts = 0
         site = self
@@ -207,7 +212,7 @@ class AccountSite:
                 self.end_headers()
                 self.wfile.write(body)
 
-            def user(self) -> str | None:
+            def session(self) -> tuple[str, str] | None:
                 raw = self.headers.get("Cookie", "")
                 fields = dict(
                     pair.strip().split("=", 1) for pair in raw.split(";") if "=" in pair
@@ -215,15 +220,28 @@ class AccountSite:
                 session = fields.get("session")
                 return None if session is None else site.sessions.get(session)
 
+            def user(self) -> str | None:
+                session = self.session()
+                return None if session is None else session[0]
+
             def do_GET(self) -> None:
                 if self.path in ("/register", "/login"):
                     page = self.path[1:]
+                    attempt_input = ""
+                    if page == "login":
+                        attempt = secrets.token_hex(24)
+                        with site.attempt_lock:
+                            site.attempts.add(attempt)
+                        attempt_input = (
+                            f'<input name="attempt" type="hidden" value="{attempt}">'
+                        )
                     self.send(
                         200,
                         (
                             f'<body data-page="{page}"><form method="post" action="/{page}">'
                             '<input name="username" autocomplete="username">'
                             '<input name="password" type="password" autocomplete="current-password">'
+                            f"{attempt_input}"
                             "<button>Continue</button></form></body>"
                         ).encode(),
                     )
@@ -238,7 +256,12 @@ class AccountSite:
                         ).encode(),
                     )
                 elif self.path == "/whoami":
-                    self.send(200, json.dumps({"user": self.user()}).encode())
+                    session = self.session()
+                    user, session_attempt = (None, None) if session is None else session
+                    self.send(
+                        200,
+                        json.dumps({"user": user, "attempt": session_attempt}).encode(),
+                    )
                 elif self.path.startswith("/readback?operation="):
                     operation = self.path.split("=", 1)[1]
                     user = self.user()
@@ -267,6 +290,12 @@ class AccountSite:
                     )
                     require(all(len(v) == 1 for v in values.values()))
                     if self.path in ("/register", "/login"):
+                        attempt = ""
+                        if self.path == "/login":
+                            attempt = values.pop("attempt", [""])[0]
+                            with site.attempt_lock:
+                                require(attempt in site.attempts)
+                                site.attempts.remove(attempt)
                         require(set(values) == {"username", "password"})
                         username, password = (
                             values["username"][0],
@@ -295,7 +324,7 @@ class AccountSite:
                                 )
                                 return
                             cookie = secrets.token_hex(24)
-                            site.sessions[cookie] = username
+                            site.sessions[cookie] = (username, attempt)
                             self.send(
                                 303,
                                 Location="/private",
@@ -513,6 +542,33 @@ class AccountBrowser:
         self.evaluate("document.querySelector('form').submit(); true")
         until(lambda: self.evaluate("document.body?.dataset.page") == expected_page)
 
+    def submit_login(self, origin: str, expected_page: str) -> tuple[str, str, str]:
+        # Capture and submit the exact same form in one browser evaluation.
+        result = self.evaluate(
+            """(() => {
+                const form = document.querySelector('form');
+                const login = """
+            + json.dumps(origin + "/login")
+            + """;
+                if (self !== top || location.href !== login || form?.action !== login
+                    || form.method !== 'post' || form.target !== '') return null;
+                const data = new FormData(form);
+                const credentials = ['username', 'password', 'attempt'].map(
+                    field => data.get(field)
+                );
+                if (credentials.some(value => typeof value !== 'string')) return null;
+                form.submit();
+                return credentials;
+            })()"""
+        )
+        require(
+            type(result) is list
+            and len(result) == 3
+            and all(type(value) is str for value in result)
+        )
+        until(lambda: self.evaluate("document.body?.dataset.page") == expected_page)
+        return result[0], result[1], result[2]
+
     def request(self, route: str, body: dict[str, str] | None = None) -> Any:
         require(route.startswith("/") and not route.startswith("//"))
         options: dict[str, str | dict[str, str]] = {
@@ -535,3 +591,73 @@ class AccountBrowser:
             + json.dumps(options)
             + ");return [r.status,await r.text()]})()"
         )
+
+
+def identity(browser: AccountBrowser) -> tuple[str, str]:
+    reply = browser.request("/whoami")
+    require(
+        type(reply) is list
+        and len(reply) == 2
+        and type(reply[0]) is int
+        and reply[0] == 200
+        and type(reply[1]) is str
+        and len(reply[1]) <= 512
+    )
+    observed = json.loads(reply[1], object_pairs_hook=pairs)
+    require(
+        type(observed) is dict
+        and set(observed) == {"user", "attempt"}
+        and type(observed["user"]) is str
+        and type(observed["attempt"]) is str
+    )
+    return observed["user"], observed["attempt"]
+
+
+class LoginCapture:
+    """One submitted login, held privately for its original fixture grant."""
+
+    def __init__(self, browser: AccountBrowser, grant: Grant, opted_in: bool) -> None:
+        self.browser = browser
+        self.grant = grant
+        self.enabled = opted_in
+        self.submitted = False
+        self._pending: tuple[str, str, str] | None = None
+
+    def check_frame(self) -> None:
+        frame = self.browser.observe_frame()
+        target = self.grant.target
+        require(
+            frame.get("id") == target.frame
+            and frame.get("securityOrigin") == target.frame_origin
+        )
+
+    def submit(self, expected_page: str) -> str | None:
+        require(not self.submitted)
+        self.submitted = True
+        if not self.enabled:
+            self.browser.submit(expected_page)
+            return None
+        self.check_frame()
+        self._pending = self.browser.submit_login(
+            self.grant.target.frame_origin, expected_page
+        )
+        return self._pending[2]
+
+    def discard(self) -> None:
+        self._pending = None
+
+    def take(self, grant: Grant) -> Login:
+        captured = self._pending
+        self.discard()
+        if captured is None or grant != self.grant:
+            raise RuntimeError("fixture login capture unavailable")
+        user, password, attempt = captured
+        self.check_frame()
+        observed = identity(self.browser)
+        self.check_frame()
+        require(
+            user == grant.target.binding.account
+            and re.fullmatch(r"[0-9a-f]{48}", attempt) is not None
+            and observed == (user, attempt)
+        )
+        return Login(user, password, authenticated=True)
