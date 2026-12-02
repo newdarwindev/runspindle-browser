@@ -337,8 +337,9 @@ class AccountE2E(unittest.TestCase):
             self.assertNotEqual(attempt, prior[1])
             self.assertEqual(identity(browser), prior)
             self.assertEqual(self.site.login_attempts, 2)
-            self.assertEqual(self.save(retry, capture), "unknown")
-            self.assertEqual(self.posts, 0)
+            self.assertEqual(self.save(retry, capture), "not_saved")
+            self.assertEqual((self.posts, self.reads), (0, 0))
+            self.assertEqual(self.operations.rows, {})
             replay = browser.request(
                 "/login", {"username": USER, "password": PASSWORD, "attempt": attempt}
             )
