@@ -80,7 +80,13 @@ class Authority:
     """Single-thread test admission; NOT a production Host/Core authority."""
 
     def __init__(
-        self, browser: AccountBrowser, origin: str, operation: str, session: str
+        self,
+        browser: AccountBrowser,
+        origin: str,
+        operation: str,
+        session: str,
+        *,
+        require_attempt: bool = True,
     ) -> None:
         self.browser = browser
         frame = browser.observe_frame()
@@ -96,6 +102,13 @@ class Authority:
         self.active = False
         self.opted_in = True
         self.expected = 0
+        self.require_attempt = require_attempt
+        self.expected_attempt: str | None = None
+
+    def bind_attempt(self, attempt: str | None) -> None:
+        if self.expected_attempt is not None or not isinstance(attempt, str):
+            raise ValueError("login attempt unavailable")
+        self.expected_attempt = attempt
 
     @contextlib.contextmanager
     def acquire(self) -> Iterator["Authority"]:
@@ -122,7 +135,17 @@ class Authority:
         )
 
     def current(self, grant: Grant) -> bool:
-        return self.active and self.allowed and grant == self.grant
+        if not (self.active and self.allowed and grant == self.grant):
+            return False
+        if not self.require_attempt:
+            return True
+        attempt = self.expected_attempt
+        if attempt is None:
+            return False
+        try:
+            return identity(self.browser) == (grant.target.binding.account, attempt)
+        except (RuntimeError, ValueError):
+            return False
 
     def consent(self, grant: Grant) -> int | None:
         return self.expected if self.opted_in and self.current(grant) else None
@@ -223,6 +246,7 @@ class AccountE2E(unittest.TestCase):
             )
             first.fill(USER, PASSWORD)
             attempt = capture.submit("private")
+            authority.bind_attempt(attempt)
             self.assertEqual(identity(first), (USER, attempt))
             self.lose_response = True
             self.assertEqual(self.save(authority, capture), "saved")
@@ -235,7 +259,9 @@ class AccountE2E(unittest.TestCase):
             self.assertEqual(
                 second.evaluate("document.querySelector('[name=password]').value"), ""
             )
-            authority = Authority(second, self.site.origin, "reuse", "second")
+            authority = Authority(
+                second, self.site.origin, "reuse", "second", require_attempt=False
+            )
             vault = self.vault(authority)
 
             class Helper:
@@ -285,6 +311,7 @@ class AccountE2E(unittest.TestCase):
             capture = LoginCapture(retry.browser, retry.grant, retry.opted_in)
             browser.fill(USER, "SYNTHETIC_WRONG_PASSWORD")
             attempt = capture.submit("failed")
+            retry.bind_attempt(attempt)
             if attempt is None:
                 self.fail("no failed attempt was captured")
             self.assertNotEqual(attempt, prior[1])

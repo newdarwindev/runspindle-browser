@@ -1,14 +1,19 @@
 """Offline checks for the fixture's authenticated per-attempt capture."""
 
+import hashlib
 import json
 import time
 import unittest
+from collections.abc import Callable
 from dataclasses import replace
-from unittest.mock import create_autospec
+from typing import cast
+from unittest.mock import Mock, create_autospec
 
+from browser_runtime.autosave import Autosave, Login
 from browser_runtime.credentials import Grant, Target
 from browser_runtime.effects import Binding
 from browser_testing.account_e2e import AccountBrowser, LoginCapture
+from test_account_e2e import Authority
 
 ORIGIN = "https://127.0.0.1:4444"
 USER = "synthetic-account"
@@ -56,6 +61,75 @@ class LoginCaptureTests(unittest.TestCase):
         self.browser.submit.assert_called_once_with("private")
         self.browser.submit_login.assert_not_called()
         self.browser.request.assert_not_called()
+
+    def test_fence_denies_identity_scope_and_expiry_before_effect_admission(self) -> None:
+        for observed, frame, expired in (
+            ({"user": "other-account", "attempt": ATTEMPT}, self.frame, False),
+            ({"user": USER, "attempt": "b" * 48}, self.frame, False),
+            (
+                {"user": USER, "attempt": ATTEMPT},
+                {**self.frame, "securityOrigin": "https://other.invalid"},
+                False,
+            ),
+            ({"user": USER, "attempt": ATTEMPT}, self.frame, True),
+        ):
+            with self.subTest(observed=observed, frame=frame, expired=expired):
+                self.browser.observe_frame.return_value = self.frame
+                authority = Authority(self.browser, ORIGIN, "save", "first")
+                authority.bind_attempt(ATTEMPT)
+                if expired:
+                    authority.grant = replace(
+                        authority.grant, deadline=time.monotonic() - 1
+                    )
+                self.browser.observe_frame.return_value = frame
+                self.browser.request.return_value = [200, json.dumps(observed)]
+                effects, writer, capture = Mock(), Mock(), Mock()
+                helper = Autosave(
+                    effects,
+                    authority=authority,
+                    writer=writer,
+                    consent=authority.consent,
+                    capture=capture,
+                )
+                self.assertEqual(helper.run(authority.ticket), "not_saved")
+                effects.execute.assert_not_called()
+                writer.write.assert_not_called()
+                capture.assert_not_called()
+
+    def test_session_change_after_capture_prevents_vault_write(self) -> None:
+        authority = Authority(self.browser, ORIGIN, "save", "first")
+        authority.bind_attempt(ATTEMPT)
+        writer = Mock()
+        effects = Mock()
+
+        def capture(_grant: Grant) -> Login:
+            self.browser.request.return_value = [
+                200,
+                json.dumps({"user": "other-account", "attempt": ATTEMPT}),
+            ]
+            return Login(USER, SECRET, authenticated=True)
+
+        def execute(**kwargs: object) -> str:
+            binding = cast(Binding, kwargs["binding"])
+            payload = cast(bytes, kwargs["payload"])
+            approve = cast(Callable[[Binding, str], bool], kwargs["approve"])
+            submit = cast(Callable[[Binding, bytes], None], kwargs["submit"])
+            digest = hashlib.sha256(payload).hexdigest()
+            self.assertTrue(approve(binding, digest))
+            submit(binding, payload)
+            return "confirmed"
+
+        effects.execute.side_effect = execute
+        helper = Autosave(
+            effects,
+            authority=authority,
+            writer=writer,
+            consent=authority.consent,
+            capture=capture,
+        )
+        self.assertEqual(helper.run(authority.ticket), "unknown")
+        effects.execute.assert_called_once()
+        writer.write.assert_not_called()
 
     def test_old_session_wrong_account_and_ambiguous_response_are_denied(self) -> None:
         for status, body in (
