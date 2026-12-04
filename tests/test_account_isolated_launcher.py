@@ -75,14 +75,20 @@ class LauncherTests(unittest.TestCase):
 
     def test_pin_checks_executable_bytes(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
-            p = Path(directory) / "binary"
-            p.write_bytes(b"synthetic")
-            p.chmod(0o700)
+            root = Path(directory).resolve(strict=True)
+            target = root / "bin"
+            target.mkdir()
+            alias = root / "alias"
+            alias.symlink_to(target, target_is_directory=True)
+            binary = target / "binary"
+            binary.write_bytes(b"synthetic")
+            binary.chmod(0o700)
+            candidate = alias / binary.name
             with self.assertRaises(ValueError):
-                launcher.pinned(p, {"0" * 64})
+                launcher.pinned(candidate, {"0" * 64})
             self.assertEqual(
-                launcher.pinned(p, {hashlib.sha256(b"synthetic").hexdigest()}),
-                p,
+                launcher.pinned(candidate, {hashlib.sha256(b"synthetic").hexdigest()}),
+                binary,
             )
 
     def test_worker_exit_and_expected_mode_are_both_required(self) -> None:

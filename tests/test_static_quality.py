@@ -20,6 +20,17 @@ SPEC.loader.exec_module(quality)
 
 
 class StaticQualityTests(unittest.TestCase):
+    def test_image_modules_take_precedence_over_the_local_install(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            local = root / "tools/quality-node/node_modules"
+            local.mkdir(parents=True)
+            image = root / "image/node_modules"
+            with patch.object(quality, "ROOT", root):
+                self.assertEqual(quality.node_modules_path(image), local)
+                image.mkdir(parents=True)
+                self.assertEqual(quality.node_modules_path(image), image)
+
     def test_new_diagnostic_fails_without_mutating_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

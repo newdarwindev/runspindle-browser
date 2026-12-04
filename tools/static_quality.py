@@ -48,6 +48,13 @@ def command(argv: list[str], allowed: tuple[int, ...] = (0, 1)) -> str:
     return result.stdout
 
 
+def node_modules_path(
+    image: Path = Path("/opt/runspindle-quality-node/node_modules"),
+) -> Path:
+    """Prefer the runner image's pinned modules, or use a local locked install."""
+    return image if image.is_dir() else ROOT / "tools/quality-node/node_modules"
+
+
 def inputs() -> list[str]:
     tracked = command(["git", "ls-files", "-z"], (0,)).split("\0")
     new = command(
@@ -221,7 +228,7 @@ def collect(files: list[str]) -> tuple[list[str], dict[str, Any]]:
             raise RuntimeError(f"invalid JSON: {path}") from None
     if javascript:
         summary["node_runtime"] = command(["node", "--version"], (0,)).strip()
-        modules = ROOT / "tools/quality-node/node_modules"
+        modules = node_modules_path()
         for name, expected in NODE_PINS.items():
             if (
                 json.loads((modules / name / "package.json").read_text())["version"]
