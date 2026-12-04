@@ -180,6 +180,37 @@ class ControlLeaseTests(unittest.TestCase):
         self.assertEqual(self.f.fences(), 3)  # No retry of uncertain closure.
         self.assertEqual(self.f.effects(), 0)
 
+    def test_timed_out_viewer_closure_stays_pending_after_restart(self) -> None:
+        self.initialize()
+        self.f.transition("takeover", AGENT, HUMAN, 1)
+        self.assertEqual(self.store.transfer("admitted"), "active")
+        handback = self.f.transition("handback", HUMAN, AGENT, 2)
+        original_fence = self.f.fence
+
+        def timeout_after_viewer_close(
+            transfer: Transfer, guard: Guard
+        ) -> FenceReceipt:
+            original_fence(transfer, guard)
+            raise TimeoutError("SYNTHETIC-PRIVATE-VIEWER-CLOSE")
+
+        with patch.object(self.f, "fence", timeout_after_viewer_close):
+            with self.assertRaises(Denied) as raised:
+                self.store.transfer("admitted")
+        self.assertNotIn("SYNTHETIC-PRIVATE", str(raised.exception))
+        self.store.close()
+        reopened = self.f.store()
+        self.addCleanup(reopened.close)
+        journal = reopened.journal(Path(self.tmp.name) / "effects.sqlite", self.f)
+        self.addCleanup(journal.close)
+        for holder, epoch in ((AGENT, 3), (HUMAN, 2)):
+            self.f.input(holder, epoch)
+            with self.assertRaises(Denied):
+                journal.dispatch("admitted", PAYLOAD)
+        self.f.grant = handback
+        self.assertEqual(reopened.transfer("admitted"), "unknown")
+        self.assertEqual(self.f.fences(), 3)
+        self.assertEqual(self.f.effects(), 0)
+
     def test_fence_exception_or_cancellation_leaves_durable_pending(self) -> None:
         self.initialize()
         self.f.transition("takeover", AGENT, HUMAN, 1)
