@@ -516,7 +516,9 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
             env=dict(
                 os.environ,
                 PYTHONPATH=os.pathsep.join(
-                    part for part in (str(ROOT), os.environ.get("PYTHONPATH", "")) if part
+                    part
+                    for part in (str(ROOT), os.environ.get("PYTHONPATH", ""))
+                    if part
                 ),
             ),
             capture_output=True,
