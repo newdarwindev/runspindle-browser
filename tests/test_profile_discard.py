@@ -513,7 +513,12 @@ with patch.object(socket.socket, "connect", side_effect=AssertionError("network 
                 fault,
             ],
             cwd=ROOT,
-            env=dict(os.environ, PYTHONPATH=str(ROOT)),
+            env=dict(
+                os.environ,
+                PYTHONPATH=os.pathsep.join(
+                    part for part in (str(ROOT), os.environ.get("PYTHONPATH", "")) if part
+                ),
+            ),
             capture_output=True,
             text=True,
             timeout=15,
