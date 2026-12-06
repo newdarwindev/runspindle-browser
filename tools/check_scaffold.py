@@ -51,9 +51,15 @@ for path in (root / ".github/workflows").glob("*.yml"):
         and hashlib.sha256(path.read_bytes()).hexdigest()
         == "f2118edc1d8f4461e93b6c2feda0aad931b4a16952b06ec650f2907eecd41f22"
     )
+    direct_gateway_lane = (
+        path.name == "gateway-test.yml"
+        and hashlib.sha256(path.read_bytes()).hexdigest()
+        == "674376042dc28a063ffb3fd3e3b1def348df48d3e647f171280850f40fde7f44"
+    )
     assert lanes and (
         direct_validation
         or direct_strix_lane
+        or direct_gateway_lane
         or all(lane in allowed_lanes for lane in lanes)
     ), path
     assert "pull_request_target:" not in text and "pull_request:" not in text, path
