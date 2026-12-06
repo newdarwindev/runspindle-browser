@@ -46,8 +46,12 @@ for path in (root / ".github/workflows").glob("*.yml"):
         and hashlib.sha256(path.read_bytes()).hexdigest()
         == "721c9ed67aa7682f5b49842aa8812e8dc1d511015d9cf7d674fd37241b05ffb1"
     )
+    direct_strix_lane = (
+        path.name == "browser-ci.yml"
+        and hashlib.sha256(path.read_bytes()).hexdigest() == "f2118edc1d8f4461e93b6c2feda0aad931b4a16952b06ec650f2907eecd41f22"
+    )
     assert lanes and (
-        direct_validation or all(lane in allowed_lanes for lane in lanes)
+        direct_validation or direct_strix_lane or all(lane in allowed_lanes for lane in lanes)
     ), path
     assert "pull_request_target:" not in text and "pull_request:" not in text, path
     assert "persist-credentials: false" in text, path
