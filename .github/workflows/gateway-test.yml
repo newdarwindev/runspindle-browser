@@ -12,7 +12,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   acceptance-blocked:
-    runs-on: [self-hosted, linux, x64, runspindle-isolated, strix]
+    runs-on: runspindle-strix-direct-${{ github.run_id }}-${{ github.run_attempt }}-acceptance-blocked
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
