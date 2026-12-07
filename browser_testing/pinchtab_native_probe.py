@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, '/source')
-from browser_runtime.pinchtab_native import PinchTabNative
+from browser_runtime.pinchtab_native import PinchTabNative, _TransientNavigation
 
 if os.geteuid() == 0:
     raise RuntimeError('unprivileged native probe required')
@@ -145,12 +145,19 @@ try:
     after=client.action(kind='click',ref=ref,input_scope=lambda:contextlib.nullcontext(True))
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
-    end=time.monotonic()+2
+    end=time.monotonic()+3
     while True:
         with opener.open(origin+'/ledger',timeout=2) as response:
             ledger=response.read().decode()
-        if ledger!='0' or time.monotonic()>end: break
+        if ledger=='1' and after.url==origin+'/confirmation': break
+        if time.monotonic()>end: break
         time.sleep(.05)
+        try:
+            after=client.observe()
+        except _TransientNavigation:
+            # The fresh tab inventory and snapshot can straddle navigation.
+            # This is read-only; the action is never replayed.
+            pass
     if (after.url != origin+'/confirmation' or ledger != '1'
             or Site.submissions != 1 or len(wire_actions) != 1
             or wire_actions[0].get('success') is not True):
