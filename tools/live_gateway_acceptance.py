@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import Any
@@ -16,6 +17,8 @@ sys.path.insert(0, str(ROOT))
 from browser_testing.account_e2e import BAO_SHA256, CHROMIUM_PINS  # noqa: E402
 from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
 from tools.run_isolated_account_e2e import BWRAP_SHA256, CERTUTIL_PINS, run  # noqa: E402
+from tools import run_isolated_pinchtab_native as pinch_lane  # noqa: E402
+from tools import run_isolated_kasmvnc_native as kasm_lane  # noqa: E402
 
 
 def identity(path: Path | None, digests: set[str]) -> str:
@@ -48,7 +51,9 @@ def valid_receipt(receipt: dict[str, Any]) -> bool:
 
 
 def run_lane(
-    bao: Path | None, chromium: Path, certutil: Path
+    bao: Path | None, chromium: Path, certutil: Path, *,
+    pinchtab: Path | None = None, kasm_package: Path | None = None,
+    xkasmvnc: Path | None = None, evidence_root: Path | None = None,
 ) -> tuple[dict[str, Any], int]:
     dependencies = {
         "OpenBao": identity(bao, {BAO_SHA256}),
@@ -59,6 +64,13 @@ def run_lane(
     sublane = "not_run"
     reason = "pinned_dependency_unavailable"
     receipt: dict[str, Any] = {}
+    native: dict[str, Any] = {
+        "PinchTab": {"status": "not_run"},
+        "KasmVNC": {"status": "not_run"},
+        "passive_view_no_input": "not_run",
+        "fenced_handback_after_timeout_and_restart": "not_run",
+        "execution_model": "separate_isolated_sublanes",
+    }
     if bao is not None and all(len(value) == 64 for value in dependencies.values()):
         sublane = "failed"
         reason = "isolated_account_lane_failed"
@@ -71,19 +83,43 @@ def run_lane(
             if valid_receipt(candidate):
                 receipt = candidate
                 sublane = "passed"
-                reason = "native_browser_and_viewer_adapters_not_implemented"
+                reason = "native_sublanes_not_run"
+    native_paths = (pinchtab, kasm_package, xkasmvnc, evidence_root)
+    if sublane == "passed" and any(path is not None for path in native_paths) and not all(
+        path is not None for path in native_paths
+    ):
+        reason = "native_sublane_arguments_incomplete"
+    if sublane == "passed" and all(path is not None for path in native_paths):
+        try:
+            head = subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=10,
+            ).strip()
+            if subprocess.check_output(
+                ["git", "-C", str(ROOT), "status", "--porcelain"], text=True, timeout=10,
+            ):
+                raise ValueError("source changed")
+            native["PinchTab"] = {"status": "failed"}
+            native["PinchTab"] = pinch_lane.run(pinchtab, certutil, evidence_root, head)
+            native["KasmVNC"] = {"status": "failed"}
+            native["KasmVNC"] = kasm_lane.run(kasm_package, xkasmvnc, evidence_root, head)
+            if subprocess.check_output(
+                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=10,
+            ).strip() != head:
+                raise ValueError("source changed")
+            native["source_head"] = head
+            native["passive_view_no_input"] = "isolated_kasm_probe_passed"
+            native["fenced_handback_after_timeout_and_restart"] = "not_run"
+            reason = "shared_gateway_authority_and_handback_not_qualified"
+        except Exception:
+            # Do not export upstream errors, paths or fixture contents.
+            reason = "native_sublane_failed"
     return {
         "schema": "runspindle.browser.live-synthetic.v1",
         "status": "blocked",
         "reason": reason,
         "dependencies": dependencies,
         "live_account_readback": {"status": sublane, "receipt": receipt},
-        "native_gateway": {
-            "PinchTab": "not_implemented",
-            "KasmVNC": "not_implemented",
-            "passive_view_no_input": "not_run",
-            "fenced_handback_after_timeout_and_restart": "not_run",
-        },
+        "native_gateway": native,
         "production_authority": "not_qualified",
         "ci_admission": "not_qualified",
     }, 78
@@ -94,8 +130,16 @@ def main() -> int:
     parser.add_argument("--bao", type=Path)
     parser.add_argument("--chromium", type=Path, default=Path("/usr/lib/chromium/chromium"))
     parser.add_argument("--certutil", type=Path, default=Path("/usr/bin/certutil"))
+    parser.add_argument("--pinchtab", type=Path)
+    parser.add_argument("--kasm-package", type=Path)
+    parser.add_argument("--xkasmvnc", type=Path)
+    parser.add_argument("--evidence-root", type=Path)
     args = parser.parse_args()
-    report, code = run_lane(args.bao, args.chromium, args.certutil)
+    report, code = run_lane(
+        args.bao, args.chromium, args.certutil,
+        pinchtab=args.pinchtab, kasm_package=args.kasm_package,
+        xkasmvnc=args.xkasmvnc, evidence_root=args.evidence_root,
+    )
     print(json.dumps(report, sort_keys=True))
     return code
 
