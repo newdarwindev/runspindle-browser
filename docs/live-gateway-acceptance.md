@@ -46,15 +46,39 @@ PinchTab HTTP routes at a preselected loopback endpoint. It requires an exact
 running instance/profile/tab binding and an injected trusted input scope held
 across read-before, one action, and read-after. It limits responses and time,
 allows one click shape, and never follows a redirect or retries an uncertain
-action. The source contract was reviewed against the local upstream PinchTab
-checkout at `a62662027f233444c579c29fbe42ad90df0d5bc7`, especially
+action. The source contract was reviewed against upstream PinchTab commit
+`a62662027f233444c579c29fbe42ad90df0d5bc7`, especially
+`internal/bridge/action_request.go`, `internal/handlers/action_execution.go`,
 `internal/orchestrator/handlers_instances.go` and
-`docs/guides/multi-instance.md`. Loopback HTTP fixture tests exercise the
-actual route and response shapes. No PinchTab executable has been pinned or
-run by this slice; it is not wired into the live entrypoint. The trusted
-composition root must still provide a lease guard which drains in-flight HTTP
-input before transfer, an instance lifecycle, and independent fixture-ledger
-readback. A returned PinchTab snapshot hash is not a target-site effect proof.
+`docs/guides/multi-instance.md`. The adapter checks the resolved-tab snapshot
+header, binds the trusted page origin, rejects popup switches, and retries
+only a transient read-only navigation mismatch under the input scope.
+
+One local native transport probe uses PinchTab built from that source commit
+with Go 1.26.11 (binary SHA-256
+`9e11d16cb43c9ee52dd496529f96f745ab585fb43d8962aa54af2c938fbfd842`),
+the pinned Chromium and certutil, and bubblewrap's loopback-only PID/network
+namespace. The source-only wrapper requires a clean exact Browser head and
+stores its receipt and process logs on `/srv/builds`. It launches a synthetic
+HTTPS site, one PinchTab profile/instance/tab, clicks one button, then checks
+a confirmation URL and a separate fixture ledger count of one:
+
+```sh
+python3 -B tools/run_isolated_pinchtab_native.py \
+  --pinchtab /srv/builds/runspindle-quality/native-browser-20261207/pinchtab-a62662027f23 \
+  --certutil /srv/builds/runspindle-quality/native-browser-20261207/nss-tools/usr/bin/certutil \
+  --evidence-root /srv/builds/runspindle-quality/native-browser-20261207/evidence \
+  --expected-head "$(git rev-parse HEAD)"
+```
+
+This probe uses a synthetic input scope to isolate native transport and
+independent site readback. The durable lease is tested separately against a
+local HTTP fixture; the live entrypoint does not yet compose all components.
+The trusted composition root must still bind the Target origin, native
+instance lifecycle and authenticated lease guard. A returned PinchTab
+snapshot hash alone is not a target-site effect proof. A native transport
+receipt does not qualify KasmVNC, passive rights, timeout/restart handback,
+CI admission or production authority.
 
 `browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
 VNC-auth client for KasmVNC's optional traditional loopback port. It requires
