@@ -36,8 +36,12 @@ class RFBFixture(socketserver.BaseRequestHandler):
             return
         self.observed.append(self.request.recv(1))
         width, height = (1, 1) if self.frame else (800, 600)
-        self.request.sendall(struct.pack(">HH", width, height) + b"\x20" + b"\0" * 19)
-        self.request.sendall(struct.pack(">I", 7) + b"fixture")
+        server_init = (
+            struct.pack(">HH", width, height)
+            + b"\x20" + b"\0" * 15
+            + struct.pack(">I", 7)
+        )
+        self.request.sendall(server_init + b"fixture")
         if self.frame:
             def receive(size):
                 result = b""
