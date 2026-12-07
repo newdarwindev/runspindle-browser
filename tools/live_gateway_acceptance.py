@@ -19,6 +19,7 @@ from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
 from tools.run_isolated_account_e2e import BWRAP_SHA256, CERTUTIL_PINS, run  # noqa: E402
 from tools import run_isolated_pinchtab_native as pinch_lane  # noqa: E402
 from tools import run_isolated_kasmvnc_native as kasm_lane  # noqa: E402
+from tools import run_isolated_linked_native as linked_lane  # noqa: E402
 
 
 def identity(path: Path | None, digests: set[str]) -> str:
@@ -67,9 +68,10 @@ def run_lane(
     native: dict[str, Any] = {
         "PinchTab": {"status": "not_run"},
         "KasmVNC": {"status": "not_run"},
+        "linked_headed_session": {"status": "not_run"},
         "passive_view_no_input": "not_run",
         "fenced_handback_after_timeout_and_restart": "not_run",
-        "execution_model": "separate_isolated_sublanes",
+        "execution_model": "isolated_account_components_and_linked_native_session",
     }
     if bao is not None and all(len(value) == 64 for value in dependencies.values()):
         sublane = "failed"
@@ -102,19 +104,23 @@ def run_lane(
             native["PinchTab"] = pinch_lane.run(pinchtab, certutil, evidence_root, head)
             native["KasmVNC"] = {"status": "failed"}
             native["KasmVNC"] = kasm_lane.run(kasm_package, xkasmvnc, evidence_root, head)
+            native["linked_headed_session"] = {"status": "failed"}
+            native["linked_headed_session"] = linked_lane.run(
+                pinchtab, kasm_package, xkasmvnc, certutil, evidence_root, head,
+            )
             if subprocess.check_output(
                 ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=10,
             ).strip() != head:
                 raise ValueError("source changed")
             native["source_head"] = head
-            native["passive_view_no_input"] = "isolated_kasm_probe_passed"
+            native["passive_view_no_input"] = "linked_and_component_probes_passed"
             native["fenced_handback_after_timeout_and_restart"] = "not_run"
-            reason = "shared_gateway_authority_and_handback_not_qualified"
+            reason = "production_authority_and_active_handback_not_qualified"
         except Exception:
             # Do not export upstream errors, paths or fixture contents.
             reason = "native_sublane_failed"
     return {
-        "schema": "runspindle.browser.live-synthetic.v1",
+        "schema": "runspindle.browser.live-synthetic.v2",
         "status": "blocked",
         "reason": reason,
         "dependencies": dependencies,
