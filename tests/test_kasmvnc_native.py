@@ -4,7 +4,7 @@ import socketserver
 import struct
 import threading
 import unittest
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 
 from browser_runtime.kasmvnc_native import KasmVNCPassive, PassiveDenied, _vnc_response
 
@@ -17,6 +17,7 @@ class RFBFixture(socketserver.BaseRequestHandler):
     finished = threading.Event()
     security = b"\x01\x02"
     success = True
+    frame = False
 
     def handle(self):
         self.request.settimeout(2)
@@ -34,8 +35,18 @@ class RFBFixture(socketserver.BaseRequestHandler):
         if not self.success:
             return
         self.observed.append(self.request.recv(1))
-        self.request.sendall(struct.pack(">HH", 800, 600) + b"\0" * 20)
+        width, height = (1, 1) if self.frame else (800, 600)
+        self.request.sendall(struct.pack(">HH", width, height) + b"\x20" + b"\0" * 19)
         self.request.sendall(struct.pack(">I", 7) + b"fixture")
+        if self.frame:
+            def receive(size):
+                result = b""
+                while len(result) < size:
+                    result += self.request.recv(size - len(result))
+                return result
+            self.observed.append(receive(8))
+            self.observed.append(receive(10))
+            self.request.sendall(b"\0\0\0\x01" + struct.pack(">HHHHi", 0, 0, 1, 1, 0) + b"\x01\x02\x03\x04")
         try:
             self.request.settimeout(0.2)
             extra = self.request.recv(64)
@@ -56,6 +67,7 @@ class PassiveTransportTests(unittest.TestCase):
         RFBFixture.finished = threading.Event()
         RFBFixture.security = b"\x01\x02"
         RFBFixture.success = True
+        RFBFixture.frame = False
         self.server = RFBServer(("127.0.0.1", 0), RFBFixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -76,6 +88,25 @@ class PassiveTransportTests(unittest.TestCase):
             b"RFB 003.008\n", b"\x02", _vnc_response(CHALLENGE, b"viewonly"), b"\x01"
         ])
         self.assertEqual(RFBFixture.observed[4], b"")
+        self.assertIsNone(self.client._stream)
+
+    def test_raw_frame_is_bounded_and_scope_owns_socket_lifetime(self):
+        RFBFixture.frame = True
+        exited = []
+
+        @contextmanager
+        def scope():
+            yield True
+            exited.append(self.client._stream is None)
+
+        frame = self.client.snapshot(view_scope=scope)
+        self.assertEqual((frame.display.width, frame.display.height), (1, 1))
+        self.assertEqual(len(frame.sha256), 64)
+        self.assertEqual(exited, [True])
+        self.assertTrue(RFBFixture.finished.wait(1))
+        self.assertEqual(RFBFixture.observed[4], struct.pack(">BBHi", 2, 0, 1, 0))
+        self.assertEqual(RFBFixture.observed[5], struct.pack(">BBHHHH", 3, 0, 0, 0, 1, 1))
+        self.assertEqual(RFBFixture.observed[6], b"")
 
     def test_passive_admission_denial_never_connects(self):
         with self.assertRaises(PassiveDenied):

@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import socket
 import struct
+import hashlib
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Callable
@@ -23,6 +24,12 @@ class Display:
     width: int
     height: int
     name: str
+
+
+@dataclass(frozen=True)
+class Frame:
+    display: Display
+    sha256: str
 
 
 def _read_exact(stream: socket.socket, size: int) -> bytes:
@@ -61,41 +68,90 @@ class KasmVNCPassive:
         self._port, self._password, self._timeout = port, password, float(timeout)
         self._stream: socket.socket | None = None
 
-    def connect(self, *, view_scope: Callable[[], AbstractContextManager[bool]]) -> Display:
+    def _connect(self) -> tuple[Display, int]:
         if self._stream is not None:
             raise PassiveDenied("passive session denied")
+        stream = None
+        try:
+            stream = socket.create_connection(("127.0.0.1", self._port), self._timeout)
+            stream.settimeout(self._timeout)
+            if _read_exact(stream, 12) != b"RFB 003.008\n":
+                raise PassiveDenied("passive protocol denied")
+            stream.sendall(b"RFB 003.008\n")
+            count = _read_exact(stream, 1)[0]
+            if count == 0 or count > 64 or 2 not in _read_exact(stream, count):
+                raise PassiveDenied("passive security denied")
+            stream.sendall(b"\x02")  # VNC challenge authentication only.
+            challenge = _read_exact(stream, 16)
+            stream.sendall(_vnc_response(challenge, self._password))
+            if _read_exact(stream, 4) != b"\0\0\0\0":
+                raise PassiveDenied("passive security denied")
+            stream.sendall(b"\x01")  # Shared ClientInit; never evict others.
+            header = _read_exact(stream, 24)
+            width, height = struct.unpack(">HH", header[:4])
+            bits_per_pixel = header[4]
+            name_len = struct.unpack(">I", _read_exact(stream, 4))[0]
+            if (not 0 < width <= 16384 or not 0 < height <= 16384
+                    or bits_per_pixel not in (8, 16, 32) or name_len > 256):
+                raise PassiveDenied("passive display denied")
+            name = _read_exact(stream, name_len).decode("utf-8", errors="replace")
+            self._stream = stream
+            return Display(width, height, name), bits_per_pixel // 8
+        except (OSError, ValueError, ImportError):
+            raise PassiveDenied("passive connection denied") from None
+        finally:
+            if self._stream is None and stream is not None:
+                stream.close()
+
+    def connect(self, *, view_scope: Callable[[], AbstractContextManager[bool]]) -> Display:
+        """Read display metadata and close before passive authority is released."""
         with view_scope() as admitted:
             if admitted is not True:
                 raise PassiveDenied("passive admission denied")
-            stream = None
             try:
-                stream = socket.create_connection(("127.0.0.1", self._port), self._timeout)
-                stream.settimeout(self._timeout)
-                if _read_exact(stream, 12) != b"RFB 003.008\n":
-                    raise PassiveDenied("passive protocol denied")
-                stream.sendall(b"RFB 003.008\n")
-                count = _read_exact(stream, 1)[0]
-                if count == 0 or count > 64 or 2 not in _read_exact(stream, count):
-                    raise PassiveDenied("passive security denied")
-                stream.sendall(b"\x02")  # VNC challenge authentication only.
-                challenge = _read_exact(stream, 16)
-                stream.sendall(_vnc_response(challenge, self._password))
-                if _read_exact(stream, 4) != b"\0\0\0\0":
-                    raise PassiveDenied("passive security denied")
-                stream.sendall(b"\x01")  # Shared ClientInit; never evict others.
-                header = _read_exact(stream, 24)
-                width, height = struct.unpack(">HH", header[:4])
-                name_len = struct.unpack(">I", _read_exact(stream, 4))[0]
-                if not 0 < width <= 16384 or not 0 < height <= 16384 or name_len > 256:
-                    raise PassiveDenied("passive display denied")
-                name = _read_exact(stream, name_len).decode("utf-8", errors="replace")
-                self._stream = stream
-                return Display(width, height, name)
-            except (OSError, ValueError, ImportError):
-                raise PassiveDenied("passive connection denied") from None
+                display, _ = self._connect()
+                return display
             finally:
-                if self._stream is None and stream is not None:
-                    stream.close()
+                self.close()
+
+    def snapshot(self, *, view_scope: Callable[[], AbstractContextManager[bool]]) -> Frame:
+        """Read one bounded raw framebuffer update without sending input events."""
+        with view_scope() as admitted:
+            if admitted is not True:
+                raise PassiveDenied("passive admission denied")
+            try:
+                display, pixel_bytes = self._connect()
+                stream = self._stream
+                assert stream is not None
+                if display.width * display.height * pixel_bytes > 16 * 1024 * 1024:
+                    raise PassiveDenied("passive frame denied")
+                stream.sendall(struct.pack(">BBHi", 2, 0, 1, 0))  # Raw encoding only.
+                stream.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, display.width, display.height))
+                update = _read_exact(stream, 4)
+                rectangles = struct.unpack(">H", update[2:])[0]
+                if update[:2] != b"\0\0" or not 1 <= rectangles <= 32:
+                    raise PassiveDenied("passive frame denied")
+                digest = hashlib.sha256()
+                total = 0
+                for _ in range(rectangles):
+                    header = _read_exact(stream, 12)
+                    x, y, width, height, encoding = struct.unpack(">HHHHi", header)
+                    length = width * height * pixel_bytes
+                    total += length
+                    if (encoding != 0 or not width or not height
+                            or x + width > display.width or y + height > display.height
+                            or total > 16 * 1024 * 1024):
+                        raise PassiveDenied("passive frame denied")
+                    digest.update(header)
+                    while length:
+                        part = _read_exact(stream, min(length, 4096))
+                        digest.update(part)
+                        length -= len(part)
+                return Frame(display, digest.hexdigest())
+            except OSError:
+                raise PassiveDenied("passive frame denied") from None
+            finally:
+                self.close()
 
     def close(self) -> None:
         stream, self._stream = self._stream, None

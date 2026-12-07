@@ -58,14 +58,17 @@ readback. A returned PinchTab snapshot hash is not a target-site effect proof.
 
 `browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
 VNC-auth client for KasmVNC's optional traditional loopback port. It requires
-an injected authenticated passive scope, rejects no-auth negotiation, sends
-only the shared viewer initialization, and closes its owned socket. The
+an injected authenticated passive scope, rejects no-auth negotiation, and can
+read one bounded raw framebuffer update. The scope covers authentication,
+frame read and socket closure. It sends shared viewer initialization and
+frame requests, never keyboard, pointer, clipboard or resize messages. The
 upstream KasmVNC checkout at `5b6da414e393e66a02233c18922195f183d36568`
 has distinct server-side read-only password rights (`AccessView` only in
 `common/rfb/SSecurityVncAuth.cxx`) and documents `-noWebsocket` in
 `unix/xserver/hw/vnc/Xvnc.man`. Synthetic RFB protocol tests cover the native
-wire handshake and no-input behavior of this adapter. They do not establish
-that a supplied password has read-only server rights.
+wire handshake, raw frame and no-input behavior of this adapter. They do not
+establish that a supplied password has read-only server rights or that a frame
+proves a site effect.
 
 The durable `LeaseStore.native_input_scope` and `native_passive_scope` bind
 these transports to exact authenticated tickets on this host. Synthetic tests
