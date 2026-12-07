@@ -130,7 +130,7 @@ class PinchTabNative:
                 raise NativeDenied("native action denied")
             before = self.observe()
             result = self._json("POST", f"/tabs/{self.tab_id}/action", {"kind": kind, "ref": ref})
-            if type(result) is not dict:
+            if type(result) is not dict or result.get("success") is not True:
                 raise NativeDenied("native response denied")
             after = self.observe()
             if after.url != before.url:

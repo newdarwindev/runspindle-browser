@@ -15,6 +15,7 @@ class Fixture(BaseHTTPRequestHandler):
     tab = "tab_1"
     tab_instance = "inst_1"
     action_status = 200
+    action_result: object = {"success": True, "result": {}}
 
     def log_message(self, *_args):
         pass
@@ -39,7 +40,7 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/tabs/tab_1/snapshot":
             self.send({"nodes": []})
         elif self.path == "/tabs/tab_1/action":
-            self.send({"ok": True}, self.action_status)
+            self.send(self.action_result, self.action_status)
         else:
             self.send({}, 404)
 
@@ -54,6 +55,7 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.tab = "tab_1"
         Fixture.tab_instance = "inst_1"
         Fixture.action_status = 200
+        Fixture.action_result = {"success": True, "result": {}}
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -140,6 +142,15 @@ class PinchTabTransportTests(unittest.TestCase):
         with self.assertRaises(NativeDenied):
             self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_false_or_missing_success_envelope_is_denied_without_retry(self):
+        for response in ({"success": False}, {"ok": True}, {}):
+            with self.subTest(response=response):
+                Fixture.calls = []
+                Fixture.action_result = response
+                with self.assertRaises(NativeDenied):
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
 
 if __name__ == "__main__":
