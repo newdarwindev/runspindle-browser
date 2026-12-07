@@ -19,6 +19,8 @@ from dataclasses import dataclass
 from typing import Callable
 from urllib.parse import urlsplit
 
+from browser_runtime.credentials import Target
+
 
 class NativeDenied(Exception):
     """Sanitized native transport or binding failure."""
@@ -155,6 +157,25 @@ class PinchTabNative:
             raise NativeDenied("native binding denied")
         self._timeout = float(timeout)
 
+    def _verify_input_target(self, target: object) -> None:
+        """Bind the authenticated input scope to this process and physical tab."""
+        if type(target) is not Target:
+            raise NativeDenied("native action denied")
+        try:
+            target.validate()
+            matched = (
+                target.native_session == f"pinchtab-{self._server_binding.pid}-{self._server_binding.starttime}"
+                and target.binding.browser == self.instance_id
+                and target.binding.tab == self.tab_id
+                and target.frame == self.tab_id
+                and target.binding.origin == self.expected_origin
+                and target.frame_origin == self.expected_origin
+            )
+        except (TypeError, ValueError):
+            matched = False
+        if not matched:
+            raise NativeDenied("native action denied")
+
     def _request(
         self, method: str, route: str, body: dict[str, object] | None = None,
         *, expected_tab: str | None = None, require_tab_header: bool = False,
@@ -268,7 +289,7 @@ class PinchTabNative:
 
     def action(
         self, *, kind: str, ref: str,
-        input_scope: Callable[[], AbstractContextManager[bool]],
+        input_scope: Callable[[], AbstractContextManager[Target]],
     ) -> TabObservation:
         """Issue one bounded action; ambiguous transport outcomes are never retried."""
         if kind != "click" or not re.fullmatch(r"e[0-9]{1,8}", ref):
@@ -277,8 +298,7 @@ class PinchTabNative:
         # lifetime covers read-before, the HTTP effect, and read-after. Its
         # close must block transfer until any in-flight action has drained.
         with input_scope() as admitted:
-            if admitted is not True:
-                raise NativeDenied("native action denied")
+            self._verify_input_target(admitted)
             before = self.observe()
             if ref not in before.refs:
                 raise NativeDenied("native action denied")

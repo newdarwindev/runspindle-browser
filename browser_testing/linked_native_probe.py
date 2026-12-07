@@ -248,7 +248,7 @@ def main():
         generation = f'pinchtab-{pinch.pid}-{pinch_binding.starttime}'
         native_target = replace(
             TARGET,
-            binding=replace(TARGET.binding, browser='native-fixture', tab=tab_id,
+            binding=replace(TARGET.binding, browser=instance['id'], tab=tab_id,
                             origin=origin),
             native_session=generation, frame=tab_id, frame_origin=origin,
         )
@@ -471,7 +471,7 @@ def main():
         store = fixture.store()
         with sqlite3.connect(f'file:{lease_dir / "leases.sqlite"}?mode=ro', uri=True) as readback:
             restarted_handback_phase = readback.execute(
-                'SELECT phase FROM leases WHERE browser=?', ('native-fixture',)
+                'SELECT phase FROM leases WHERE browser=?', (instance['id'],)
             ).fetchone()
         if restarted_handback_phase != ('pending',):
             raise RuntimeError('uncertain handback changed after restart')

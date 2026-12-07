@@ -185,7 +185,7 @@ try:
     fixture.observe=lambda:Observation(fixture.observed,fixture.now)
     native_target=replace(
         TARGET,
-        binding=replace(TARGET.binding,browser='native-fixture',tab=tab_id,
+        binding=replace(TARGET.binding,browser=instance['id'],tab=tab_id,
                         origin=origin),
         native_session=first_generation,frame=tab_id,frame_origin=origin,
     )
