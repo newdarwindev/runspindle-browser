@@ -56,12 +56,25 @@ composition root must still provide a lease guard which drains in-flight HTTP
 input before transfer, an instance lifecycle, and independent fixture-ledger
 readback. A returned PinchTab snapshot hash is not a target-site effect proof.
 
-The upstream KasmVNC checkout at `5b6da414e393e66a02233c18922195f183d36568`
+`browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
+VNC-auth client for KasmVNC's optional traditional loopback port. It requires
+an injected authenticated passive scope, rejects no-auth negotiation, sends
+only the shared viewer initialization, and closes its owned socket. The
+upstream KasmVNC checkout at `5b6da414e393e66a02233c18922195f183d36568`
 has distinct server-side read-only password rights (`AccessView` only in
-`common/rfb/SSecurityVncAuth.cxx`). The Browser gateway still lacks a native
-viewer adapter that verifies those rights, closes active input connections on
-handback, and independently measures a passive viewer's inability to affect
-the browser input counter. No KasmVNC acceptance is claimed.
+`common/rfb/SSecurityVncAuth.cxx`) and documents `-noWebsocket` in
+`unix/xserver/hw/vnc/Xvnc.man`. Synthetic RFB protocol tests cover the native
+wire handshake and no-input behavior of this adapter. They do not establish
+that a supplied password has read-only server rights.
+
+The durable `LeaseStore.native_input_scope` and `native_passive_scope` bind
+these transports to exact authenticated tickets on this host. Synthetic tests
+confirm pending transfers, expiry and a store restart deny old native input;
+an in-flight input scope blocks a concurrent transfer. The live gateway still
+needs a pinned KasmVNC executable, server-side passive-rights verification,
+active viewer input closure on handback, timeout/restart fencing across the
+actual processes, and independent browser input-counter readback. No KasmVNC
+acceptance is claimed.
 
 This separately runnable entrypoint does not change the Actions gate,
 approve public workloads, or grant production authority.
