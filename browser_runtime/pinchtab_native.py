@@ -54,6 +54,7 @@ class TabObservation:
     snapshot_sha256: str
     vocabulary_token: str
     refs: frozenset[str]
+    tab_ids: frozenset[str]
 
 
 class PinchTabNative:
@@ -121,6 +122,12 @@ class PinchTabNative:
         tabs = self._json("GET", f"/instances/{self.instance_id}/tabs?fresh=1")
         if type(tabs) is not list:
             raise NativeDenied("native binding denied")
+        tab_ids = [tab.get("id", tab.get("tabId")) for tab in tabs if type(tab) is dict]
+        if (len(tab_ids) != len(tabs)
+                or any(type(tab_id) is not str or not _ID.fullmatch(tab_id)
+                       for tab_id in tab_ids)
+                or len(tab_ids) != len(set(tab_ids))):
+            raise NativeDenied("native binding denied")
         matches = [tab for tab in tabs if type(tab) is dict and tab.get("id", tab.get("tabId")) == self.tab_id]
         if (len(matches) != 1 or matches[0].get("instanceId") != self.instance_id
                 or type(matches[0].get("url")) is not str):
@@ -149,7 +156,7 @@ class PinchTabNative:
             raise NativeDenied("native snapshot denied")
         return TabObservation(
             self.instance_id, self.tab_id, url, hashlib.sha256(snapshot).hexdigest(),
-            token, frozenset(refs),
+            token, frozenset(refs), frozenset(tab_ids),
         )
 
     def action(
@@ -171,8 +178,13 @@ class PinchTabNative:
             result = self._json("POST", f"/tabs/{self.tab_id}/action", {
                 "kind": kind, "ref": ref,
                 "vocab": before.vocabulary_token, "vocabTab": self.tab_id,
+                "autoSwitch": False,
             })
-            if type(result) is not dict or result.get("success") is not True:
+            if (type(result) is not dict or result.get("success") is not True
+                    or (type(result.get("result")) is dict
+                        and "switchedToTab" in result["result"])):
                 raise NativeDenied("native response denied")
             after = self.observe()
+            if after.tab_ids != before.tab_ids:
+                raise NativeDenied("native binding denied")
             return after

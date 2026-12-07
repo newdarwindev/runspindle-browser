@@ -19,6 +19,7 @@ class Fixture(BaseHTTPRequestHandler):
     tab_instance = "inst_1"
     url = "https://example.test/site"
     navigation_url: str | None = None
+    popup_tab = False
     action_status = 200
     action_result: object = {"success": True, "result": {}}
     snapshot_result: object = {
@@ -45,13 +46,19 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/instances/inst_1":
             self.send({"id": "inst_1", "profileId": self.profile, "status": "running"})
         elif self.path == "/instances/inst_1/tabs?fresh=1":
-            self.send([{"id": self.tab, "instanceId": self.tab_instance, "url": self.url}])
+            tabs = [{"id": self.tab, "instanceId": self.tab_instance, "url": self.url}]
+            if self.popup_tab:
+                tabs.append({"id": "other_tab", "instanceId": self.tab_instance,
+                             "url": "https://example.test/popup"})
+            self.send(tabs)
         elif self.path == "/tabs/tab_1/snapshot":
             self.send(self.snapshot_result)
         elif self.path == "/tabs/tab_1/action":
             if self.navigation_url is not None:
                 type(self).url = self.navigation_url
                 type(self).snapshot_result = {**self.snapshot_result, "url": self.navigation_url}
+            if self.action_result == {"success": True, "result": {"popupOpened": True}}:
+                type(self).popup_tab = True
             self.send(self.action_result, self.action_status)
         else:
             self.send({}, 404)
@@ -68,6 +75,7 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.tab_instance = "inst_1"
         Fixture.url = "https://example.test/site"
         Fixture.navigation_url = None
+        Fixture.popup_tab = False
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
         Fixture.snapshot_result = {
@@ -104,7 +112,7 @@ class PinchTabTransportTests(unittest.TestCase):
         ])
         self.assertEqual(json.loads(Fixture.calls[3][2]), {
             "kind": "click", "ref": "e5", "vocab": "ep_ABCDEFGHIJKLMNOPQRST",
-            "vocabTab": "tab_1",
+            "vocabTab": "tab_1", "autoSwitch": False,
         })
 
     def test_changed_profile_or_tab_denies_before_action(self):
@@ -175,6 +183,18 @@ class PinchTabTransportTests(unittest.TestCase):
                 with self.assertRaises(NativeDenied):
                     self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_popup_switch_result_is_not_reported_as_bound_tab_success(self):
+        Fixture.action_result = {"success": True, "result": {"switchedToTab": "other_tab"}}
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_new_tab_inventory_is_not_reported_as_bound_tab_success(self):
+        Fixture.action_result = {"success": True, "result": {"popupOpened": True}}
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_unbound_or_stale_snapshot_denies_before_action(self):
         good = Fixture.snapshot_result
