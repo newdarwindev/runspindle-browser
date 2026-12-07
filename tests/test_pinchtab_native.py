@@ -23,6 +23,9 @@ class Fixture(BaseHTTPRequestHandler):
     resolved_tab: str | None = "tab_1"
     action_resolved_tab: str | None = None
     action_probe = None
+    stale_tab_reads_after_action = 0
+    stale_tab_reads_remaining = 0
+    prior_url = "https://example.test/site"
     action_status = 200
     action_result: object = {"success": True, "result": {}}
     snapshot_result: object = {
@@ -53,7 +56,11 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/instances/inst_1":
             self.send({"id": "inst_1", "profileId": self.profile, "status": "running"})
         elif self.path == "/instances/inst_1/tabs?fresh=1":
-            tabs = [{"id": self.tab, "instanceId": self.tab_instance, "url": self.url}]
+            tab_url = self.url
+            if type(self).stale_tab_reads_remaining:
+                tab_url = self.prior_url
+                type(self).stale_tab_reads_remaining -= 1
+            tabs = [{"id": self.tab, "instanceId": self.tab_instance, "url": tab_url}]
             if self.popup_tab:
                 tabs.append({"id": "other_tab", "instanceId": self.tab_instance,
                              "url": "https://example.test/popup"})
@@ -64,8 +71,10 @@ class Fixture(BaseHTTPRequestHandler):
             if type(self).action_probe is not None:
                 type(self).action_probe()
             if self.navigation_url is not None:
+                type(self).prior_url = self.url
                 type(self).url = self.navigation_url
                 type(self).snapshot_result = {**self.snapshot_result, "url": self.navigation_url}
+                type(self).stale_tab_reads_remaining = self.stale_tab_reads_after_action
             if self.action_result == {"success": True, "result": {"popupOpened": True}}:
                 type(self).popup_tab = True
             self.send(self.action_result, self.action_status)
@@ -88,6 +97,9 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.resolved_tab = "tab_1"
         Fixture.action_resolved_tab = None
         Fixture.action_probe = None
+        Fixture.stale_tab_reads_after_action = 0
+        Fixture.stale_tab_reads_remaining = 0
+        Fixture.prior_url = "https://example.test/site"
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
         Fixture.snapshot_result = {
@@ -243,6 +255,28 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.navigation_url = "https://example.test/confirmation"
         result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(result.url, Fixture.navigation_url)
+
+    def test_navigation_settles_by_read_only_retry_without_resubmission(self):
+        Fixture.navigation_url = "https://example.test/confirmation"
+        Fixture.stale_tab_reads_after_action = 1
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(result.url, Fixture.navigation_url)
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+        self.assertEqual(sum(path == "/instances/inst_1/tabs?fresh=1"
+                             for _, path, _ in Fixture.calls), 3)
+
+    def test_navigation_that_never_settles_denies_without_resubmission(self):
+        Fixture.navigation_url = "https://example.test/confirmation"
+        Fixture.stale_tab_reads_after_action = 100
+        client = PinchTabNative(
+            host="127.0.0.1", port=self.server.server_port,
+            token="synthetic-token", instance_id="inst_1",
+            profile_id="prof_1", tab_id="tab_1",
+            expected_origin="https://example.test", timeout=0.15,
+        )
+        with self.assertRaises(NativeDenied):
+            client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_cross_origin_navigation_is_denied_after_click(self):
         Fixture.navigation_url = "https://elsewhere.test/confirmation"

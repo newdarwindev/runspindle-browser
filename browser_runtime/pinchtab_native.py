@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import json
 import re
+import time
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from typing import Callable
@@ -19,6 +20,10 @@ from urllib.parse import urlsplit
 
 class NativeDenied(Exception):
     """Sanitized native transport or binding failure."""
+
+
+class _TransientNavigation(NativeDenied):
+    """Fresh tab and snapshot URLs disagree during a bounded readback."""
 
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
@@ -154,8 +159,10 @@ class PinchTabNative:
             document = json.loads(snapshot)
         except (UnicodeError, ValueError):
             raise NativeDenied("native snapshot denied") from None
-        if type(document) is not dict or document.get("url") != url:
+        if type(document) is not dict:
             raise NativeDenied("native snapshot denied")
+        if document.get("url") != url:
+            raise _TransientNavigation("native snapshot denied")
         nodes = document.get("nodes")
         token = document.get("vocabularyToken")
         if (type(nodes) is not list or type(document.get("count")) is not int
@@ -198,7 +205,20 @@ class PinchTabNative:
                     or (type(result.get("result")) is dict
                         and "switchedToTab" in result["result"])):
                 raise NativeDenied("native response denied")
-            after = self.observe()
+            # A click can complete while PinchTab's fresh tab inventory and
+            # snapshot still straddle a navigation. Retry only this read-only
+            # mismatch, never the dispatched action, while the input fence is
+            # held. Every other binding or transport failure remains terminal.
+            settle_deadline = time.monotonic() + self._timeout
+            while True:
+                try:
+                    after = self.observe()
+                    break
+                except _TransientNavigation:
+                    remaining = settle_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise NativeDenied("native snapshot denied") from None
+                    time.sleep(min(0.05, remaining))
             if after.tab_ids != before.tab_ids:
                 raise NativeDenied("native binding denied")
             return after
