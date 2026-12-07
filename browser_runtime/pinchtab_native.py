@@ -1,0 +1,135 @@
+"""Bounded PinchTab HTTP transport for an already authorized native session.
+
+This is a transport, not an authority issuer. A trusted caller must hold the
+exclusive Browser input guard for the entire call and fence the server token
+before transferring control. No route here starts an instance or profile.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import http.client
+import json
+import re
+from contextlib import AbstractContextManager
+from dataclasses import dataclass
+from typing import Callable
+from urllib.parse import urlsplit
+
+
+class NativeDenied(Exception):
+    """Sanitized native transport or binding failure."""
+
+
+_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}\Z")
+_MAX_BODY = 1 << 20
+
+
+def _id(value: str) -> str:
+    if type(value) is not str or not _ID.fullmatch(value):
+        raise NativeDenied("native binding denied")
+    return value
+
+
+@dataclass(frozen=True)
+class TabObservation:
+    instance_id: str
+    tab_id: str
+    url: str
+    snapshot_sha256: str
+
+
+class PinchTabNative:
+    """Talk only to one preselected local PinchTab instance and tab."""
+
+    def __init__(
+        self, *, host: str, port: int, token: str, instance_id: str,
+        profile_id: str, tab_id: str, timeout: float = 2.0,
+    ) -> None:
+        if host not in ("127.0.0.1", "::1") or type(port) is not int or not 1 <= port <= 65535:
+            raise NativeDenied("native endpoint denied")
+        if type(token) is not str or not token or "\r" in token or "\n" in token:
+            raise NativeDenied("native token denied")
+        if type(timeout) not in (int, float) or not 0 < timeout <= 10:
+            raise NativeDenied("native timeout denied")
+        self._host, self._port, self._token = host, port, token
+        self.instance_id, self.profile_id, self.tab_id = map(
+            _id, (instance_id, profile_id, tab_id)
+        )
+        self._timeout = float(timeout)
+
+    def _request(self, method: str, route: str, body: dict[str, str] | None = None) -> bytes:
+        connection = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
+        payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        try:
+            connection.request(
+                method, route, body=payload,
+                headers={"Authorization": "Bearer " + self._token,
+                         "Content-Type": "application/json"},
+            )
+            response = connection.getresponse()
+            raw = response.read(_MAX_BODY + 1)
+            if response.status != 200 or len(raw) > _MAX_BODY:
+                raise NativeDenied("native response denied")
+            return raw
+        except (OSError, http.client.HTTPException, TimeoutError):
+            raise NativeDenied("native transport denied") from None
+        finally:
+            connection.close()
+
+    def _json(self, method: str, route: str, body: dict[str, str] | None = None) -> object:
+        try:
+            result = json.loads(self._request(method, route, body))
+            if type(result) in (dict, list):
+                return result
+        except (UnicodeError, ValueError):
+            pass
+        raise NativeDenied("native response denied")
+
+    def observe(self) -> TabObservation:
+        """Check exact instance/profile/tab binding before a native snapshot."""
+        instance = self._json("GET", f"/instances/{self.instance_id}")
+        if type(instance) is not dict:
+            raise NativeDenied("native response denied")
+        if (instance.get("id"), instance.get("profileId"), instance.get("status")) != (
+            self.instance_id, self.profile_id, "running"
+        ):
+            raise NativeDenied("native binding denied")
+        tabs = self._json("GET", f"/instances/{self.instance_id}/tabs")
+        if type(tabs) is not list:
+            raise NativeDenied("native binding denied")
+        matches = [tab for tab in tabs if type(tab) is dict and tab.get("id", tab.get("tabId")) == self.tab_id]
+        if len(matches) != 1 or type(matches[0].get("url")) is not str:
+            raise NativeDenied("native binding denied")
+        url = matches[0]["url"]
+        try:
+            parsed = urlsplit(url)
+            hostname = parsed.hostname
+        except ValueError:
+            raise NativeDenied("native binding denied") from None
+        if parsed.scheme not in ("http", "https") or not hostname:
+            raise NativeDenied("native binding denied")
+        snapshot = self._request("GET", f"/tabs/{self.tab_id}/snapshot")
+        return TabObservation(self.instance_id, self.tab_id, url, hashlib.sha256(snapshot).hexdigest())
+
+    def action(
+        self, *, kind: str, ref: str,
+        input_scope: Callable[[], AbstractContextManager[bool]],
+    ) -> TabObservation:
+        """Issue one bounded action; ambiguous transport outcomes are never retried."""
+        if kind != "click" or not re.fullmatch(r"e[0-9]{1,8}", ref):
+            raise NativeDenied("native action denied")
+        # The trusted composition root supplies a durable lease guard whose
+        # lifetime covers read-before, the HTTP effect, and read-after. Its
+        # close must block transfer until any in-flight action has drained.
+        with input_scope() as admitted:
+            if admitted is not True:
+                raise NativeDenied("native action denied")
+            before = self.observe()
+            result = self._json("POST", f"/tabs/{self.tab_id}/action", {"kind": kind, "ref": ref})
+            if type(result) is not dict:
+                raise NativeDenied("native response denied")
+            after = self.observe()
+            if after.url != before.url:
+                raise NativeDenied("native binding denied")
+            return after
