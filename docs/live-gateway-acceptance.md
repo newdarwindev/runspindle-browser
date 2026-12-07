@@ -115,8 +115,9 @@ python3 -B tools/run_isolated_kasmvnc_native.py \
 
 It pins the release package SHA-256 `f57bba80fe7f0ca95e598c395a6a5292d16e04be1e09949410415492ead62fba`
 and extracted executable SHA-256 `7d93f67719dfc74c50627730ccc5c1cd4d13bf562532e2d470c3d7ef0e358e44`.
-The observer counts zero X mouse events from both VNC passwords under the
-disabled-input flags and a positive X event from a local X client. Each run
+The observer counts zero X mouse and keyboard events from both VNC passwords
+under the disabled-input flags and positive mouse and keyboard events from a
+local X client. Each run
 retains its receipt, server log, event log, and wrapper log on `/srv/builds`.
 
 The durable `LeaseStore.native_input_scope` and `native_passive_scope` bind

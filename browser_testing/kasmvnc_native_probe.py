@@ -46,7 +46,7 @@ def read_exact(stream: socket.socket, size: int) -> bytes:
     return bytes(result)
 
 
-def pointer_attempt(password: bytes, x: int, y: int) -> None:
+def input_attempt(password: bytes, x: int, y: int) -> None:
     """Deliberately send input from a separate test client to check server rights."""
     with socket.create_connection(("127.0.0.1", PORT), timeout=3) as stream:
         stream.settimeout(3)
@@ -65,7 +65,11 @@ def pointer_attempt(password: bytes, x: int, y: int) -> None:
         read_exact(stream, struct.unpack(">I", header[20:24])[0])
         # KasmVNC 1.5.2 uses a two-byte mask and two signed scroll fields.
         event = lambda mask: struct.pack(">BHHHhh", 5, mask, x, y, 0, 0)
-        stream.sendall(event(1) + event(0))
+        stream.sendall(
+            event(1) + event(0)
+            + struct.pack(">BBHI", 4, 1, 0, 0x61)
+            + struct.pack(">BBHI", 4, 0, 0, 0x61)
+        )
         time.sleep(0.2)
 
 
@@ -161,7 +165,8 @@ def main() -> None:
         )
         watcher_log = (base / "xev.log").open("xb")
         watcher = subprocess.Popen(
-            ["/usr/bin/stdbuf", "-oL", "/usr/bin/xev", "-root", "-event", "mouse"],
+            ["/usr/bin/stdbuf", "-oL", "/usr/bin/xev", "-root",
+             "-event", "mouse", "-event", "keyboard"],
             env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
             stderr=subprocess.STDOUT, start_new_session=True,
         )
@@ -169,28 +174,39 @@ def main() -> None:
         if watcher.poll() is not None:
             raise RuntimeError("X event observer exited")
         before = pointer_position(env)
-        pointer_attempt(b"viewpass", 25, 25)
+        input_attempt(b"viewpass", 25, 25)
         after_view = pointer_position(env)
-        pointer_attempt(b"fullpass", 30, 30)
+        input_attempt(b"fullpass", 30, 30)
         after_full = pointer_position(env)
         time.sleep(0.2)
         passive_events = event_count(base / "xev.log")
+        passive_key_events = ((base / "xev.log").read_text().count("KeyPress event")
+                              + (base / "xev.log").read_text().count("KeyRelease event"))
         subprocess.run(
             ["/usr/bin/xdotool", "mousemove", "--sync", "40", "40"],
             env=env, check=True, timeout=3,
         )
         time.sleep(0.2)
         positive_events = event_count(base / "xev.log")
+        subprocess.run(
+            ["/usr/bin/xdotool", "key", "a"], env=env, check=True, timeout=3,
+        )
+        time.sleep(0.2)
+        positive_key_events = ((base / "xev.log").read_text().count("KeyPress event")
+                               + (base / "xev.log").read_text().count("KeyRelease event"))
         after_local = pointer_position(env)
         details = {
             "display": display.__dict__, "frame_sha256": frame.sha256,
             "before": before, "after_view": after_view, "after_full": after_full,
             "passive_input_events": passive_events,
             "positive_control_events": positive_events,
+            "passive_key_events": passive_key_events,
+            "positive_key_events": positive_key_events,
             "after_local_control": after_local,
         }
         if (before != [1, 1] or after_view != before or after_full != before
                 or passive_events != 0 or positive_events <= 0
+                or passive_key_events != 0 or positive_key_events <= 0
                 or after_local != [40, 40]):
             raise RuntimeError("native server input rejection disagrees: "
                                + json.dumps(details, sort_keys=True))
