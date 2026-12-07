@@ -22,7 +22,7 @@ class NativeControlScopes(unittest.TestCase):
     def test_input_scope_blocks_transfer_until_effect_drains(self):
         self.fixture.input(AGENT, 1)
         with self.store.native_input_scope("admitted", expected_target=target(1, "command")) as admitted:
-            self.assertIs(admitted, True)
+            self.assertEqual(admitted, target(1, "command"))
             self.fixture.transition("takeover", AGENT, HUMAN, 1)
             with self.assertRaises(Denied):
                 self.store.transfer("admitted")

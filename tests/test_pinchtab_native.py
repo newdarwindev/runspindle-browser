@@ -5,6 +5,7 @@ import tempfile
 import threading
 import unittest
 from contextlib import contextmanager, nullcontext
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
@@ -124,6 +125,13 @@ class PinchTabTransportTests(unittest.TestCase):
         )
         self.binding_patch = patch.object(PinchTabServerBinding, "verify")
         self.binding_verify = self.binding_patch.start()
+        self.target = replace(
+            target(1, "command"),
+            binding=replace(target(1, "command").binding, browser="inst_1",
+                            tab="tab_1", origin="https://example.test"),
+            native_session="pinchtab-1-fixture", frame="tab_1",
+            frame_origin="https://example.test",
+        )
         self.client = PinchTabNative(
             host="127.0.0.1", port=self.server.server_port,
             token="synthetic-token", instance_id="inst_1",
@@ -137,10 +145,22 @@ class PinchTabTransportTests(unittest.TestCase):
         self.thread.join()
         self.binding_patch.stop()
 
+    def _transition(self, authority, action, source, destination, epoch):
+        ticket = authority.transition(action, source, destination, epoch)
+        authority.grant = replace(ticket, target=replace(
+            self.target, binding=replace(self.target.binding, epoch=epoch + 1,
+                                         operation=f"transfer-{epoch + 1}")))
+
+    def _input(self, authority, holder, epoch):
+        ticket = authority.input(holder, epoch)
+        authority.grant = replace(ticket, effect=replace(
+            ticket.effect, target=replace(
+                self.target, binding=replace(self.target.binding, epoch=epoch))))
+
     def test_changed_server_binding_denies_before_http(self):
         self.binding_verify.side_effect = NativeDenied("native server binding denied")
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(Fixture.calls, [])
 
     def test_listener_replaced_during_connect_denies_before_post(self):
@@ -150,7 +170,7 @@ class PinchTabTransportTests(unittest.TestCase):
         self.assertEqual(Fixture.calls, [])
 
     def test_exact_bound_snapshot_and_one_native_action(self):
-        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(result.url, "https://example.test/site")
         self.assertEqual(len(result.snapshot_sha256), 64)
         self.assertEqual([x[:2] for x in Fixture.calls], [
@@ -174,7 +194,7 @@ class PinchTabTransportTests(unittest.TestCase):
                 setattr(Fixture, attribute, value)
                 Fixture.calls = []
                 with self.assertRaises(NativeDenied):
-                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
                 setattr(Fixture, attribute, {
                     "profile": "prof_1", "tab": "tab_1", "tab_instance": "inst_1"
@@ -186,13 +206,27 @@ class PinchTabTransportTests(unittest.TestCase):
         with self.assertRaises(NativeDenied):
             PinchTabNative(host="127.0.0.1", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://@example.test", server_binding=self.binding)
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="evaluate", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="evaluate", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(Fixture.calls, [])
 
     def test_missing_input_grant_denies_without_request(self):
         with self.assertRaises(NativeDenied):
             self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(False))
         self.assertEqual(Fixture.calls, [])
+
+    def test_ticket_for_other_native_binding_denies_before_http(self):
+        for other in (
+            True,
+            replace(self.target, native_session="pinchtab-2-fixture"),
+            replace(self.target, binding=replace(self.target.binding, browser="inst_2")),
+            replace(self.target, binding=replace(self.target.binding, tab="tab_2")),
+            replace(self.target, frame="tab_2"),
+            replace(self.target, frame_origin="https://other.test"),
+        ):
+            with self.subTest(other=other):
+                with self.assertRaises(NativeDenied):
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(other))
+                self.assertEqual(Fixture.calls, [])
 
     def test_input_scope_covers_entire_effect_and_readback(self):
         active = False
@@ -202,7 +236,7 @@ class PinchTabTransportTests(unittest.TestCase):
             nonlocal active
             active = True
             try:
-                yield True
+                yield self.target
             finally:
                 active = False
 
@@ -224,7 +258,7 @@ class PinchTabTransportTests(unittest.TestCase):
     def test_non_success_action_is_not_retried(self):
         Fixture.action_status = 307
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_false_or_missing_success_envelope_is_denied_without_retry(self):
@@ -233,13 +267,13 @@ class PinchTabTransportTests(unittest.TestCase):
                 Fixture.calls = []
                 Fixture.action_result = response
                 with self.assertRaises(NativeDenied):
-                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_popup_switch_result_is_not_reported_as_bound_tab_success(self):
         Fixture.action_result = {"success": True, "result": {"switchedToTab": "other_tab"}}
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_snapshot_resolved_tab_header_must_match_bound_tab(self):
@@ -248,19 +282,19 @@ class PinchTabTransportTests(unittest.TestCase):
                 Fixture.calls = []
                 Fixture.resolved_tab = resolved
                 with self.assertRaises(NativeDenied):
-                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
 
     def test_action_resolved_tab_header_cannot_name_another_tab(self):
         Fixture.action_resolved_tab = "other_tab"
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_new_tab_inventory_is_not_reported_as_bound_tab_success(self):
         Fixture.action_result = {"success": True, "result": {"popupOpened": True}}
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_unbound_or_stale_snapshot_denies_before_action(self):
@@ -276,18 +310,18 @@ class PinchTabTransportTests(unittest.TestCase):
                 Fixture.calls = []
                 Fixture.snapshot_result = changed
                 with self.assertRaises(NativeDenied):
-                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
 
     def test_same_origin_navigation_is_observed_after_click(self):
         Fixture.navigation_url = "https://example.test/confirmation"
-        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(result.url, Fixture.navigation_url)
 
     def test_navigation_settles_by_read_only_retry_without_resubmission(self):
         Fixture.navigation_url = "https://example.test/confirmation"
         Fixture.stale_tab_reads_after_action = 1
-        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(result.url, Fixture.navigation_url)
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
         self.assertEqual(sum(path == "/instances/inst_1/tabs?fresh=1"
@@ -297,7 +331,7 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.navigation_url = "https://example.test/confirmation"
         Fixture.snapshot_failures_after_action = 1
         result = self.client.action(kind="click", ref="e5",
-                                    input_scope=lambda: nullcontext(True))
+                                    input_scope=lambda: nullcontext(self.target))
         self.assertEqual(result.url, Fixture.navigation_url)
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
         self.assertEqual(sum(path == "/tabs/tab_1/snapshot"
@@ -313,14 +347,14 @@ class PinchTabTransportTests(unittest.TestCase):
         )
         with self.assertRaises(NativeDenied):
             client.action(kind="click", ref="e5",
-                          input_scope=lambda: nullcontext(True))
+                          input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_snapshot_context_loss_before_action_denies_without_post(self):
         Fixture.snapshot_failures_remaining = 1
         with self.assertRaises(NativeDenied):
             self.client.action(kind="click", ref="e5",
-                               input_scope=lambda: nullcontext(True))
+                               input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 0)
 
     def test_navigation_that_never_settles_denies_without_resubmission(self):
@@ -333,41 +367,42 @@ class PinchTabTransportTests(unittest.TestCase):
             expected_origin="https://example.test", server_binding=self.binding, timeout=0.15,
         )
         with self.assertRaises(NativeDenied):
-            client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_cross_origin_navigation_is_denied_after_click(self):
         Fixture.navigation_url = "https://elsewhere.test/confirmation"
         with self.assertRaises(NativeDenied):
-            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(self.target))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_durable_pending_transfer_blocks_http_after_store_restart(self):
         with tempfile.TemporaryDirectory() as root:
             authority = ControlFixture(root)
+            authority.observed = self.target
             store = authority.store()
             try:
-                authority.transition("initialize", None, AGENT, 0)
+                self._transition(authority, "initialize", None, AGENT, 0)
                 self.assertEqual(store.transfer("admitted"), "active")
-                authority.input(AGENT, 1)
+                self._input(authority, AGENT, 1)
                 self.client.action(
                     kind="click", ref="e5",
-                    input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
+                    input_scope=lambda: store.native_input_scope("admitted", expected_target=self.target),
                 )
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
-                authority.transition("takeover", AGENT, HUMAN, 1)
+                self._transition(authority, "takeover", AGENT, HUMAN, 1)
                 authority.fence_error = True
                 with self.assertRaises(Denied):
                     store.transfer("admitted")
                 store.close()
                 store = authority.store()
-                authority.input(AGENT, 1)
+                self._input(authority, AGENT, 1)
                 Fixture.calls = []
                 with self.assertRaises(Denied):
                     self.client.action(
                         kind="click", ref="e5",
-                        input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
+                        input_scope=lambda: store.native_input_scope("admitted", expected_target=self.target),
                     )
                 self.assertEqual(Fixture.calls, [])
             finally:
@@ -376,15 +411,16 @@ class PinchTabTransportTests(unittest.TestCase):
     def test_inflight_http_click_blocks_transfer_until_readback_finishes(self):
         with tempfile.TemporaryDirectory() as root:
             authority = ControlFixture(root)
+            authority.observed = self.target
             store = authority.store()
             try:
-                authority.transition("initialize", None, AGENT, 0)
+                self._transition(authority, "initialize", None, AGENT, 0)
                 self.assertEqual(store.transfer("admitted"), "active")
-                authority.input(AGENT, 1)
+                self._input(authority, AGENT, 1)
                 probe_results = []
 
                 def probe():
-                    authority.transition("takeover", AGENT, HUMAN, 1)
+                    self._transition(authority, "takeover", AGENT, HUMAN, 1)
                     try:
                         try:
                             store.transfer("admitted")
@@ -395,15 +431,15 @@ class PinchTabTransportTests(unittest.TestCase):
                     finally:
                         # Restore the admitted ticket for the input scope's
                         # post-action check before the HTTP response is sent.
-                        authority.input(AGENT, 1)
+                        self._input(authority, AGENT, 1)
 
                 Fixture.action_probe = probe
                 self.client.action(
                     kind="click", ref="e5",
-                    input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
+                    input_scope=lambda: store.native_input_scope("admitted", expected_target=self.target),
                 )
                 self.assertEqual(probe_results, ["blocked"])
-                authority.transition("takeover", AGENT, HUMAN, 1)
+                self._transition(authority, "takeover", AGENT, HUMAN, 1)
                 self.assertEqual(store.transfer("admitted"), "active")
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
             finally:
