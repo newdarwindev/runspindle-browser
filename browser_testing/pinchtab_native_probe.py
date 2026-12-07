@@ -1,6 +1,7 @@
 import contextlib
 from dataclasses import replace
 import hashlib
+import http.client
 import http.server
 import json
 import os
@@ -16,7 +17,7 @@ import urllib.error
 import urllib.request
 
 sys.path.insert(0, '/source')
-from browser_runtime.pinchtab_native import PinchTabNative, _TransientNavigation
+from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative, PinchTabServerBinding, _TransientNavigation
 from browser_runtime.control_leases import Transfer
 from browser_runtime.credentials import Observation
 from browser_runtime.effects import Denied
@@ -155,9 +156,13 @@ try:
         time.sleep(.5)
     tab=api('/instances/'+instance['id']+'/tabs/open',method='POST',body={'url':origin})
     tab_id=tab['tabId']
+    binding=PinchTabServerBinding.attest(
+        pid=server.pid,host='127.0.0.1',port=9867,
+        executable_sha256='9e11d16cb43c9ee52dd496529f96f745ab585fb43d8962aa54af2c938fbfd842',
+    )
     client=PinchTabNative(host='127.0.0.1',port=9867,token=token,
        instance_id=instance['id'],profile_id=profile['id'],tab_id=tab_id,
-       expected_origin=origin)
+       expected_origin=origin,server_binding=binding)
     wire_actions=[]
     wire_requests=[]
     original_json=client._json
@@ -255,6 +260,19 @@ try:
     second_generation=process_generation(restarted_server)
     if second_generation==first_generation:
         raise RuntimeError('native process generation did not change')
+    original_connect=http.client.HTTPConnection.connect
+    def forbidden_connect(_self):
+        raise RuntimeError('stale transport reached HTTP connection')
+    http.client.HTTPConnection.connect=forbidden_connect
+    try:
+        try:
+            client.observe()
+        except NativeDenied:
+            transport_restart_denied_without_connect=True
+        else:
+            raise RuntimeError('PinchTab endpoint swap escaped transport binding')
+    finally:
+        http.client.HTTPConnection.connect=original_connect
     fixture.observed=replace(native_target,native_session=second_generation)
     store=fixture.store()
     requests_before_stale=len(wire_requests)
@@ -301,6 +319,9 @@ finally:
             'restarted_process_generation':second_generation,
             'stale_input_denied':stale_denied,
             'stale_wire_requests':stale_wire_requests,
+            'transport_restart_denied_without_connect':transport_restart_denied_without_connect,
+            'server_listener_inode':binding.listener_inode,
+            'server_starttime':binding.starttime,
             'expired_input_denied':expired_denied,
             'expired_wire_requests':expired_wire_requests,
             'scope':'native transport, independent synthetic fixture readback, and process-backed synthetic lease restart fence only',

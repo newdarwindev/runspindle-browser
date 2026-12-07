@@ -6,8 +6,9 @@ import threading
 import unittest
 from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
-from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative
+from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative, PinchTabServerBinding
 from browser_runtime.effects import Denied
 from tests.test_control_leases import AGENT, HUMAN, ControlFixture
 
@@ -118,17 +119,29 @@ class PinchTabTransportTests(unittest.TestCase):
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+        self.binding = PinchTabServerBinding(
+            1, "127.0.0.1", self.server.server_port, "0" * 64, "fixture", "fixture",
+        )
+        self.binding_patch = patch.object(PinchTabServerBinding, "verify")
+        self.binding_verify = self.binding_patch.start()
         self.client = PinchTabNative(
             host="127.0.0.1", port=self.server.server_port,
             token="synthetic-token", instance_id="inst_1",
             profile_id="prof_1", tab_id="tab_1",
-            expected_origin="https://example.test",
+            expected_origin="https://example.test", server_binding=self.binding,
         )
 
     def tearDown(self):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        self.binding_patch.stop()
+
+    def test_changed_server_binding_denies_before_http(self):
+        self.binding_verify.side_effect = NativeDenied("native server binding denied")
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(Fixture.calls, [])
 
     def test_exact_bound_snapshot_and_one_native_action(self):
         result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
@@ -163,9 +176,9 @@ class PinchTabTransportTests(unittest.TestCase):
 
     def test_rejects_remote_endpoint_and_unbounded_action(self):
         with self.assertRaises(NativeDenied):
-            PinchTabNative(host="example.com", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://example.test")
+            PinchTabNative(host="example.com", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://example.test", server_binding=self.binding)
         with self.assertRaises(NativeDenied):
-            PinchTabNative(host="127.0.0.1", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://@example.test")
+            PinchTabNative(host="127.0.0.1", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://@example.test", server_binding=self.binding)
         with self.assertRaises(NativeDenied):
             self.client.action(kind="evaluate", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(Fixture.calls, [])
@@ -290,7 +303,7 @@ class PinchTabTransportTests(unittest.TestCase):
         client = PinchTabNative(
             host="127.0.0.1", port=self.server.server_port,
             token="synthetic-token", instance_id="inst_1", profile_id="prof_1",
-            tab_id="tab_1", expected_origin="https://example.test", timeout=0.15,
+            tab_id="tab_1", expected_origin="https://example.test", server_binding=self.binding, timeout=0.15,
         )
         with self.assertRaises(NativeDenied):
             client.action(kind="click", ref="e5",
@@ -311,7 +324,7 @@ class PinchTabTransportTests(unittest.TestCase):
             host="127.0.0.1", port=self.server.server_port,
             token="synthetic-token", instance_id="inst_1",
             profile_id="prof_1", tab_id="tab_1",
-            expected_origin="https://example.test", timeout=0.15,
+            expected_origin="https://example.test", server_binding=self.binding, timeout=0.15,
         )
         with self.assertRaises(NativeDenied):
             client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))

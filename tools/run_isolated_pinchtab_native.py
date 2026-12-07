@@ -119,6 +119,9 @@ def run(pinchtab: Path, certutil: Path, evidence_root: Path, head: str) -> dict:
             or receipt.get("restarted_server_exit") != 0
             or receipt.get("stale_input_denied") is not True
             or receipt.get("stale_wire_requests") != 0
+            or receipt.get("transport_restart_denied_without_connect") is not True
+            or not str(receipt.get("server_listener_inode", "")).isdigit()
+            or not str(receipt.get("server_starttime", "")).isdigit()
             or receipt.get("expired_input_denied") is not True
             or receipt.get("expired_wire_requests") != 0
             or not isinstance(receipt.get("first_process_generation"), str)

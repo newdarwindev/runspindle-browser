@@ -10,6 +10,8 @@ from __future__ import annotations
 import hashlib
 import http.client
 import json
+import os
+from pathlib import Path
 import re
 import time
 from contextlib import AbstractContextManager
@@ -62,13 +64,77 @@ class TabObservation:
     tab_ids: frozenset[str]
 
 
+@dataclass(frozen=True)
+class PinchTabServerBinding:
+    """One pinned PinchTab server process and its local HTTP listener."""
+
+    pid: int
+    host: str
+    port: int
+    executable_sha256: str
+    starttime: str
+    listener_inode: str
+
+    @classmethod
+    def attest(cls, *, pid: int, host: str, port: int,
+               executable_sha256: str) -> PinchTabServerBinding:
+        binding = cls(pid, host, port, executable_sha256, "", "")
+        starttime, inode = binding._inspect()
+        return cls(pid, host, port, executable_sha256, starttime, inode)
+
+    def _inspect(self) -> tuple[str, str]:
+        try:
+            if (type(self.pid) is not int or self.pid < 1 or self.host not in ("127.0.0.1", "::1")
+                    or type(self.port) is not int or not 1 <= self.port <= 65535
+                    or len(self.executable_sha256) != 64
+                    or any(c not in "0123456789abcdef" for c in self.executable_sha256)):
+                raise ValueError
+            base = Path(f"/proc/{self.pid}")
+            if os.stat(base / "ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
+                raise ValueError
+            starttime = (base / "stat").read_text().rsplit(") ", 1)[1].split()[19]
+            args = [part.decode("utf-8") for part in
+                    (base / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")]
+            if (len(args) < 2 or args[1] != "server" or "--bind" not in args
+                    or args[args.index("--bind") + 1] != self.host
+                    or "--port" not in args
+                    or args[args.index("--port") + 1] != str(self.port)):
+                raise ValueError
+            with (base / "exe").open("rb") as executable:
+                if hashlib.file_digest(executable, "sha256").hexdigest() != self.executable_sha256:
+                    raise ValueError
+            local = ("0100007F" if self.host == "127.0.0.1"
+                     else "00000000000000000000000001000000")
+            table = "/proc/self/net/tcp" if self.host == "127.0.0.1" else "/proc/self/net/tcp6"
+            listeners = set()
+            for line in Path(table).read_text().splitlines()[1:]:
+                parts = line.split()
+                if parts[1] == f"{local}:{self.port:04X}" and parts[3] == "0A":
+                    listeners.add(parts[9])
+            owned = set()
+            for fd in (base / "fd").iterdir():
+                target = os.readlink(fd)
+                if target.startswith("socket:[") and target.endswith("]"):
+                    owned.add(target[8:-1])
+            found = listeners & owned
+            if len(found) != 1:
+                raise ValueError
+            return starttime, found.pop()
+        except (OSError, ValueError, IndexError, UnicodeError, TypeError):
+            raise NativeDenied("native server binding denied") from None
+
+    def verify(self) -> None:
+        if self._inspect() != (self.starttime, self.listener_inode):
+            raise NativeDenied("native server binding denied")
+
+
 class PinchTabNative:
     """Talk only to one preselected instance, tab and trusted Target origin."""
 
     def __init__(
         self, *, host: str, port: int, token: str, instance_id: str,
         profile_id: str, tab_id: str, expected_origin: str,
-        timeout: float = 2.0,
+        server_binding: PinchTabServerBinding, timeout: float = 2.0,
     ) -> None:
         if host not in ("127.0.0.1", "::1") or type(port) is not int or not 1 <= port <= 65535:
             raise NativeDenied("native endpoint denied")
@@ -76,7 +142,11 @@ class PinchTabNative:
             raise NativeDenied("native token denied")
         if type(timeout) not in (int, float) or not 0 < timeout <= 10:
             raise NativeDenied("native timeout denied")
+        if (type(server_binding) is not PinchTabServerBinding
+                or (server_binding.host, server_binding.port) != (host, port)):
+            raise NativeDenied("native server policy denied")
         self._host, self._port, self._token = host, port, token
+        self._server_binding = server_binding
         self.instance_id, self.profile_id, self.tab_id = map(
             _id, (instance_id, profile_id, tab_id)
         )
@@ -89,6 +159,7 @@ class PinchTabNative:
         self, method: str, route: str, body: dict[str, object] | None = None,
         *, expected_tab: str | None = None, require_tab_header: bool = False,
     ) -> bytes:
+        self._server_binding.verify()
         connection = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
         payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
         try:
@@ -114,6 +185,7 @@ class PinchTabNative:
                     (require_tab_header and resolved_tab is None)
                     or (resolved_tab is not None and resolved_tab != expected_tab)):
                 raise NativeDenied("native binding denied")
+            self._server_binding.verify()
             return raw
         except (OSError, http.client.HTTPException, TimeoutError):
             raise NativeDenied("native transport denied") from None

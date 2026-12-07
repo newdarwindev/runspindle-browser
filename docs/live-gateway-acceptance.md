@@ -42,7 +42,10 @@ cannot satisfy those assertions.
 ## PinchTab native transport slice
 
 `browser_runtime.pinchtab_native.PinchTabNative` now implements the selected
-PinchTab HTTP routes at a preselected loopback endpoint. It requires an exact
+PinchTab HTTP routes at a preselected loopback endpoint. A
+`PinchTabServerBinding` verifies the pinned executable SHA-256, process start
+time, network namespace, server command and ownership of the exact loopback
+listener before and after each HTTP request. It requires an exact
 running instance/profile/tab binding and an injected trusted input scope held
 across read-before, one action, and read-after. It limits responses and time,
 allows one click shape, and never follows a redirect or retries an uncertain
@@ -78,7 +81,8 @@ the real action and independent fixture-ledger readback. The same live server
 rejects an expired input ticket before any HTTP request. The probe then stops
 and restarts PinchTab, reopens the same SQLite lease, and observes a different
 process generation. The old input ticket is denied before any
-PinchTab HTTP request. Both server logs, the lease database, and the receipt
+PinchTab HTTP request. The old transport binding also refuses the restarted
+server before an HTTP connection. Both server logs, the lease database, and the receipt
 are retained. The authority remains a test fixture: it supplies process-backed
 observations but is not the production authenticated host authority.
 The live entrypoint does not yet compose all components.
