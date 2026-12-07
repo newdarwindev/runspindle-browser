@@ -1,0 +1,141 @@
+from __future__ import annotations
+
+import json
+import threading
+import unittest
+from contextlib import contextmanager, nullcontext
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative
+
+
+class Fixture(BaseHTTPRequestHandler):
+    calls: list[tuple[str, str, bytes]] = []
+    profile = "prof_1"
+    tab = "tab_1"
+    action_status = 200
+
+    def log_message(self, *_args):
+        pass
+
+    def send(self, value: object, status: int = 200):
+        raw = json.dumps(value).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(raw)))
+        self.end_headers()
+        self.wfile.write(raw)
+
+    def handle_route(self):
+        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        self.calls.append((self.command, self.path, body))
+        if self.headers.get("Authorization") != "Bearer synthetic-token":
+            self.send({}, 401)
+        elif self.path == "/instances/inst_1":
+            self.send({"id": "inst_1", "profileId": self.profile, "status": "running"})
+        elif self.path == "/instances/inst_1/tabs":
+            self.send([{"id": self.tab, "instanceId": "inst_1", "url": "http://127.0.0.1/site"}])
+        elif self.path == "/tabs/tab_1/snapshot":
+            self.send({"nodes": []})
+        elif self.path == "/tabs/tab_1/action":
+            self.send({"ok": True}, self.action_status)
+        else:
+            self.send({}, 404)
+
+    do_GET = handle_route
+    do_POST = handle_route
+
+
+class PinchTabTransportTests(unittest.TestCase):
+    def setUp(self):
+        Fixture.calls = []
+        Fixture.profile = "prof_1"
+        Fixture.tab = "tab_1"
+        Fixture.action_status = 200
+        self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
+        self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+        self.thread.start()
+        self.client = PinchTabNative(
+            host="127.0.0.1", port=self.server.server_port,
+            token="synthetic-token", instance_id="inst_1",
+            profile_id="prof_1", tab_id="tab_1",
+        )
+
+    def tearDown(self):
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join()
+
+    def test_exact_bound_snapshot_and_one_native_action(self):
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(result.url, "http://127.0.0.1/site")
+        self.assertEqual(len(result.snapshot_sha256), 64)
+        self.assertEqual([x[:2] for x in Fixture.calls], [
+            ("GET", "/instances/inst_1"),
+            ("GET", "/instances/inst_1/tabs"),
+            ("GET", "/tabs/tab_1/snapshot"),
+            ("POST", "/tabs/tab_1/action"),
+            ("GET", "/instances/inst_1"),
+            ("GET", "/instances/inst_1/tabs"),
+            ("GET", "/tabs/tab_1/snapshot"),
+        ])
+        self.assertEqual(json.loads(Fixture.calls[3][2]), {"kind": "click", "ref": "e5"})
+
+    def test_changed_profile_or_tab_denies_before_action(self):
+        for attribute, value in (("profile", "prof_other"), ("tab", "tab_other")):
+            with self.subTest(attribute=attribute):
+                setattr(Fixture, attribute, value)
+                Fixture.calls = []
+                with self.assertRaises(NativeDenied):
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
+                setattr(Fixture, attribute, "prof_1" if attribute == "profile" else "tab_1")
+
+    def test_rejects_remote_endpoint_and_unbounded_action(self):
+        with self.assertRaises(NativeDenied):
+            PinchTabNative(host="example.com", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1")
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="evaluate", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(Fixture.calls, [])
+
+    def test_missing_input_grant_denies_without_request(self):
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(False))
+        self.assertEqual(Fixture.calls, [])
+
+    def test_input_scope_covers_entire_effect_and_readback(self):
+        active = False
+
+        @contextmanager
+        def scope():
+            nonlocal active
+            active = True
+            try:
+                yield True
+            finally:
+                active = False
+
+        original = Fixture.handle_route
+
+        def checked_route(handler):
+            self.assertTrue(active)
+            original(handler)
+
+        Fixture.do_GET = checked_route
+        Fixture.do_POST = checked_route
+        try:
+            self.client.action(kind="click", ref="e5", input_scope=scope)
+        finally:
+            Fixture.do_GET = original
+            Fixture.do_POST = original
+        self.assertFalse(active)
+
+    def test_non_success_action_is_not_retried(self):
+        Fixture.action_status = 307
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

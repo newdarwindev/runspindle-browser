@@ -39,6 +39,30 @@ until an authenticated current-epoch handback; and all owned listeners and
 guest resources are gone. A process health check or a synthetic lease test
 cannot satisfy those assertions.
 
+## PinchTab native transport slice
+
+`browser_runtime.pinchtab_native.PinchTabNative` now implements the selected
+PinchTab HTTP routes at a preselected loopback endpoint. It requires an exact
+running instance/profile/tab binding and an injected trusted input scope held
+across read-before, one action, and read-after. It limits responses and time,
+allows one click shape, and never follows a redirect or retries an uncertain
+action. The source contract was reviewed against the local upstream PinchTab
+checkout at `a62662027f233444c579c29fbe42ad90df0d5bc7`, especially
+`internal/orchestrator/handlers_instances.go` and
+`docs/guides/multi-instance.md`. Loopback HTTP fixture tests exercise the
+actual route and response shapes. No PinchTab executable has been pinned or
+run by this slice; it is not wired into the live entrypoint. The trusted
+composition root must still provide a lease guard which drains in-flight HTTP
+input before transfer, an instance lifecycle, and independent fixture-ledger
+readback. A returned PinchTab snapshot hash is not a target-site effect proof.
+
+The upstream KasmVNC checkout at `5b6da414e393e66a02233c18922195f183d36568`
+has distinct server-side read-only password rights (`AccessView` only in
+`common/rfb/SSecurityVncAuth.cxx`). The Browser gateway still lacks a native
+viewer adapter that verifies those rights, closes active input connections on
+handback, and independently measures a passive viewer's inability to affect
+the browser input counter. No KasmVNC acceptance is claimed.
+
 This separately runnable entrypoint does not change the Actions gate,
 approve public workloads, or grant production authority.
 
