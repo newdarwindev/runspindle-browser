@@ -90,7 +90,9 @@ class KasmVNCPassive:
             header = _read_exact(stream, 24)
             width, height = struct.unpack(">HH", header[:4])
             bits_per_pixel = header[4]
-            name_len = struct.unpack(">I", _read_exact(stream, 4))[0]
+            # ServerInit is exactly 24 bytes: width/height, 16-byte pixel
+            # format, then the four-byte name length. The name follows it.
+            name_len = struct.unpack(">I", header[20:24])[0]
             if (not 0 < width <= 16384 or not 0 < height <= 16384
                     or bits_per_pixel not in (8, 16, 32) or name_len > 256):
                 raise PassiveDenied("passive display denied")
