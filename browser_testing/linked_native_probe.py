@@ -1,0 +1,455 @@
+"""Pinned headed PinchTab and passive KasmVNC on one isolated X display.
+
+Synthetic local evidence only. The source uses a fixture authority and does
+not provide production handback, identity issuance, or CI admission.
+"""
+
+import contextlib
+from dataclasses import replace
+import hashlib
+import http.client
+import http.server
+import json
+import os
+from pathlib import Path
+import signal
+import ssl
+import subprocess
+import sys
+import threading
+import time
+import urllib.error
+import urllib.request
+
+sys.path.insert(0, '/source')
+from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive
+from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative, PinchTabServerBinding
+from browser_runtime.control_leases import Transfer
+from browser_runtime.effects import Denied
+from browser_testing.kasmvnc_native_probe import input_attempt, pointer_position, event_count
+from tests.test_control_leases import AGENT, ControlFixture
+from tests.test_guarded_effects import TARGET
+
+BASE = Path('/evidence')
+PINCH_SHA = '9e11d16cb43c9ee52dd496529f96f745ab585fb43d8962aa54af2c938fbfd842'
+KASM_SHA = '7d93f67719dfc74c50627730ccc5c1cd4d13bf562532e2d470c3d7ef0e358e44'
+SAFE = ('-noWebsocket', '-disableBasicAuth', '-localhost', '-AcceptPointerEvents=0',
+        '-AcceptKeyEvents=0', '-AcceptCutText=0', '-AcceptSetDesktopSize=0')
+
+class Site(http.server.BaseHTTPRequestHandler):
+    submissions = 0
+
+    def log_message(self, *_):
+        pass
+
+    def respond(self, status, body=b'', location=None):
+        self.send_response(status)
+        self.send_header('Content-Length', str(len(body)))
+        self.send_header('Content-Type', 'text/html')
+        if location:
+            self.send_header('Location', location)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == '/':
+            self.respond(200, b'<html><body style="background:#f00"><form action="/submit" method="post"><button type="submit">Submit fixture</button></form></body></html>')
+        elif self.path == '/confirmation':
+            self.respond(200, b'<html><body style="background:#0f0"><h1>Confirmed</h1></body></html>')
+        elif self.path == '/ledger':
+            self.respond(200, str(type(self).submissions).encode())
+        else:
+            self.respond(404)
+
+    def do_POST(self):
+        if self.path == '/submit':
+            type(self).submissions += 1
+            self.respond(303, location='/confirmation')
+        else:
+            self.respond(404)
+
+def digest(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+def stop(process):
+    if process is None:
+        return None
+    if process.poll() is None:
+        os.killpg(process.pid, signal.SIGTERM)
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait(timeout=3)
+    return process.returncode
+
+def api(route, method='GET', body=None):
+    request = urllib.request.Request(
+        'http://127.0.0.1:9867' + route,
+        data=None if body is None else json.dumps(body).encode(),
+        method=method,
+        headers={'Authorization': 'Bearer synthetic-linked-token',
+                 'Content-Type': 'application/json'},
+    )
+    with urllib.request.urlopen(request, timeout=3) as response:
+        return json.loads(response.read(1 << 20))
+
+def main():
+    if os.geteuid() == 0:
+        raise RuntimeError('unprivileged linked probe required')
+    interfaces = {line.split(':', 1)[0].strip() for line in
+                  Path('/proc/self/net/dev').read_text().splitlines() if ':' in line}
+    if interfaces != {'lo'}:
+        raise RuntimeError('loopback-only linked probe required')
+    if digest('/test-deps/pinchtab') != PINCH_SHA or digest('/test-deps/Xkasmvnc') != KASM_SHA:
+        raise RuntimeError('linked native pin mismatch')
+    Path('/tmp/.X11-unix').mkdir(mode=0o1777)
+    home = BASE / 'home'
+    home.mkdir()
+    env = {**os.environ, 'HOME': str(home), 'DISPLAY': ':199',
+           'PINCHTAB_CONFIG': str(BASE / 'config.json')}
+    password = BASE / 'passwd'
+    with password.open('xb') as output:
+        subprocess.run(['/usr/bin/tightvncpasswd', '-f'], input=b'fullpass\nviewpass\n',
+                       stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=5)
+    password.chmod(0o600)
+    kasm_log = (BASE / 'xkasmvnc.log').open('xb')
+    pinch_log = (BASE / 'pinchtab.log').open('xb')
+    kasm = pinch = restarted = None
+    site = thread = watcher = watcher_log = store = restarted_log = None
+    details = {'status': 'blocked'}
+    qualified = False
+    try:
+        kasm = subprocess.Popen(
+            ['/test-deps/Xkasmvnc', ':199', '-geometry', '800x600', '-depth', '24',
+             '-rfbport', '5997', '-PasswordFile', str(password),
+             '-SecurityTypes', 'VncAuth', '-PublicIP', '127.0.0.1', '-ac',
+             '-extension', 'GLX', '-nolisten', 'tcp', *SAFE],
+            stdin=subprocess.DEVNULL, stdout=kasm_log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        for _ in range(100):
+            if kasm.poll() is not None:
+                raise RuntimeError('KasmVNC exited')
+            ready = subprocess.run(['/usr/bin/xdpyinfo'], env=env,
+                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=2)
+            if ready.returncode == 0:
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError('X display not ready')
+        binding = KasmServerBinding.attest(pid=kasm.pid, port=5997,
+                                           executable_sha256=KASM_SHA)
+        viewer = KasmVNCPassive(port=5997, password=b'viewpass', timeout=5,
+                                server_binding=binding)
+        initial = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+        cert_config = BASE / 'openssl.cnf'
+        cert_config.write_text('[req]\ndistinguished_name=dn\nx509_extensions=ext\nprompt=no\n[dn]\nCN=127.0.0.1\n[ext]\nbasicConstraints=critical,CA:TRUE\nsubjectAltName=IP:127.0.0.1\nkeyUsage=critical,digitalSignature,keyCertSign\n')
+        cert, key = BASE / 'cert.pem', BASE / 'key.pem'
+        subprocess.run(['/usr/bin/openssl', 'req', '-x509', '-newkey', 'rsa:2048',
+                        '-nodes', '-days', '1', '-config', str(cert_config),
+                        '-keyout', str(key), '-out', str(cert)],
+                       check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=10)
+        nss = home / '.pki' / 'nssdb'
+        nss.mkdir(parents=True)
+        subprocess.run(['/test-deps/certutil', '-N', '--empty-password', '-d', 'sql:' + str(nss)],
+                       check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5)
+        subprocess.run(['/test-deps/certutil', '-A', '-d', 'sql:' + str(nss),
+                        '-n', 'linked-fixture', '-t', 'C,,', '-i', str(cert)],
+                       check=True, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, timeout=5)
+        site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        tls.load_cert_chain(cert, key)
+        site.socket = tls.wrap_socket(site.socket, server_side=True)
+        thread = threading.Thread(target=site.serve_forever, daemon=True)
+        thread.start()
+        origin = f'https://127.0.0.1:{site.server_port}'
+        (BASE / 'config.json').write_text(json.dumps({
+            'configVersion': '0.8.0',
+            'server': {'port': '9867', 'bind': '127.0.0.1',
+                       'token': 'synthetic-linked-token', 'stateDir': str(BASE / 'state')},
+            'browser': {'binary': '/usr/lib/chromium/chromium'},
+            'instanceDefaults': {'mode': 'headed'},
+        }))
+        pinch = subprocess.Popen(
+            ['/test-deps/pinchtab', 'server', '--bind', '127.0.0.1', '--port', '9867', '--headed'],
+            env=env, stdin=subprocess.DEVNULL, stdout=pinch_log,
+            stderr=subprocess.STDOUT, start_new_session=True,
+        )
+        for _ in range(100):
+            if pinch.poll() is not None:
+                raise RuntimeError('PinchTab exited')
+            try:
+                if api('/health').get('status') == 'ok':
+                    break
+            except (urllib.error.URLError, TimeoutError):
+                pass
+            time.sleep(0.1)
+        else:
+            raise RuntimeError('PinchTab not ready')
+        profile = api('/profiles', 'POST', {'name': 'headed-linked-fixture'})
+        instance = api('/instances/start', 'POST',
+                       {'profileId': profile['id'], 'mode': 'headed'})
+        current = None
+        for _ in range(100):
+            current = api('/instances/' + instance['id'])
+            if current.get('status') == 'running':
+                break
+            if current.get('status') == 'error':
+                raise RuntimeError('headed instance error')
+            time.sleep(0.2)
+        else:
+            raise RuntimeError('headed instance not ready')
+        tab = api('/instances/' + instance['id'] + '/tabs/open', 'POST', {'url': origin})
+        tab_id = tab['tabId']
+        pinch_binding = PinchTabServerBinding.attest(
+            pid=pinch.pid, host='127.0.0.1', port=9867, executable_sha256=PINCH_SHA)
+        client = PinchTabNative(
+            host='127.0.0.1', port=9867, token='synthetic-linked-token',
+            instance_id=instance['id'], profile_id=profile['id'], tab_id=tab_id,
+            expected_origin=origin, server_binding=pinch_binding)
+        for _ in range(60):
+            try:
+                observed = client.observe()
+                snap = api('/tabs/' + tab_id + '/snapshot')
+                buttons = [node for node in snap['nodes']
+                           if node.get('role') == 'button' and node.get('name') == 'Submit fixture']
+                if observed.url == origin + '/' and len(buttons) == 1:
+                    break
+            except Exception:
+                pass
+            time.sleep(0.1)
+        else:
+            raise RuntimeError('initial fixture button not observed')
+        ref = buttons[0]['ref']
+        time.sleep(0.3)
+        headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+        chromium = []
+        for proc in Path('/proc').iterdir():
+            if not proc.name.isdigit():
+                continue
+            try:
+                cmd = (proc / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
+                if 'chromium' not in cmd:
+                    continue
+                environ = (proc / 'environ').read_bytes().split(b'\0')
+                chromium.append({'pid': int(proc.name), 'display': b'DISPLAY=:199' in environ,
+                                 'headless': '--headless' in cmd})
+            except OSError:
+                continue
+        lease_dir = BASE / 'synthetic-lease'
+        lease_dir.mkdir()
+        fixture = ControlFixture(lease_dir)
+        generation = f'pinchtab-{pinch.pid}-{pinch_binding.starttime}'
+        native_target = replace(
+            TARGET,
+            binding=replace(TARGET.binding, browser='native-fixture', tab=tab_id,
+                            origin=origin),
+            native_session=generation, frame=tab_id, frame_origin=origin,
+        )
+        fixture.observed = native_target
+        fixture.grant = Transfer(native_target, 'initialize', None, AGENT, 0, 20.0)
+        store = fixture.store()
+        if store.transfer('admitted') != 'active':
+            raise RuntimeError('synthetic native lease not active')
+        prior = fixture.input(AGENT, 1)
+        fixture.grant = replace(
+            prior, effect=replace(prior.effect, target=replace(
+                native_target, binding=replace(native_target.binding, operation='command'))))
+        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '1', '1'],
+                       env=env, check=True, timeout=3)
+        windows = subprocess.check_output(
+            ['/usr/bin/xdotool', 'search', '--onlyvisible', '--class', 'chromium'],
+            env=env, text=True, timeout=3,
+        ).splitlines()
+        window_id = windows[-1].strip() if windows else ''
+        if not window_id.isdigit() or int(window_id) <= 0:
+            raise RuntimeError('headed browser window unavailable')
+        watcher_log = (BASE / 'xev.log').open('xb')
+        watcher = subprocess.Popen(
+            ['/usr/bin/stdbuf', '-oL', '/usr/bin/xev', '-id', window_id,
+             '-event', 'mouse', '-event', 'keyboard'],
+            env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
+            stderr=subprocess.STDOUT, start_new_session=True)
+        time.sleep(0.2)
+        before_pointer = pointer_position(env)
+        input_attempt(b'viewpass', 25, 25)
+        after_view = pointer_position(env)
+        input_attempt(b'fullpass', 30, 30)
+        after_full = pointer_position(env)
+        time.sleep(0.2)
+        passive_events = event_count(BASE / 'xev.log')
+        passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+        if (before_pointer != [1, 1] or after_view != before_pointer
+                or after_full != before_pointer or passive_events or passive_keys
+                or Site.submissions):
+            raise RuntimeError('passive viewer input reached headed browser')
+        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '40', '40'],
+                       env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
+        time.sleep(0.2)
+        positive_events = event_count(BASE / 'xev.log')
+        positive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+        after_local = pointer_position(env)
+        if after_local != [40, 40] or Site.submissions:
+            raise RuntimeError('positive local X input control disagrees')
+        pre_action = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+        context = ssl.create_default_context(cafile=str(cert))
+        opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler({}), urllib.request.HTTPSHandler(context=context))
+        calls = []
+        original_json = client._json
+        def count_wire(*args, **kwargs):
+            calls.append((args[0], args[1]))
+            return original_json(*args, **kwargs)
+        client._json = count_wire
+        with store.native_input_scope('admitted') as admitted:
+            after = client.action(kind='click', ref=ref,
+                                  input_scope=lambda: contextlib.nullcontext(admitted))
+            with opener.open(origin + '/ledger', timeout=3) as response:
+                ledger = response.read().decode()
+        after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+        end = time.monotonic() + 3
+        while after_frame.sha256 == pre_action.sha256 and time.monotonic() < end:
+            time.sleep(0.1)
+            after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+        fixture.now = 20.0
+        before_expired = len(calls)
+        try:
+            client.action(kind='click', ref=ref,
+                          input_scope=lambda: store.native_input_scope('admitted'))
+        except Denied:
+            expired_denied = True
+        else:
+            expired_denied = False
+        details = {'status': 'linked_headed_submission_passed',
+                   'schema': 'runspindle.browser.linked-native-probe.v1',
+                   'source_head': os.environ.get('REVIEWED_HEAD'),
+                   'pinchtab_sha256': PINCH_SHA, 'kasmvnc_sha256': KASM_SHA,
+                   'chromium_sha256': digest('/usr/lib/chromium/chromium'),
+                   'certutil_sha256': digest('/test-deps/certutil'),
+                   'pinchtab_adapter_sha256': digest(Path('/source/browser_runtime/pinchtab_native.py')),
+                   'kasmvnc_adapter_sha256': digest(Path('/source/browser_runtime/kasmvnc_native.py')),
+                   'probe_sha256': digest('/probe.py'),
+                   'initial_frame': initial.sha256, 'headed_frame': headed.sha256,
+                   'frame_changed': initial.sha256 != headed.sha256,
+                   'pre_action_frame': pre_action.sha256,
+                   'after_frame': after_frame.sha256,
+                   'action_frame_changed': after_frame.sha256 != pre_action.sha256,
+                   'after_url': after.url, 'origin': origin,
+                   'ledger': ledger, 'submissions': Site.submissions,
+                   'passive_pointer': [before_pointer, after_view, after_full],
+                   'passive_input_events': passive_events,
+                   'passive_key_events': passive_keys,
+                   'positive_control_events': positive_events,
+                   'positive_control_key_events': positive_keys,
+                   'local_pointer_after': after_local,
+                   'observed_window_id': window_id,
+                   'expired_input_denied': expired_denied,
+                   'expired_wire_requests': len(calls) - before_expired,
+                   'instance_mode': current.get('mode'), 'instance_headless': current.get('headless'),
+                   'headed_chromium_count': sum(p['display'] and not p['headless'] for p in chromium),
+                   'kasm_starttime': binding.starttime,
+                   'kasm_listener_inode': binding.listener_inode,
+                   'pinchtab_starttime': pinch_binding.starttime,
+                   'pinchtab_listener_inode': pinch_binding.listener_inode,
+                   'action_posts': sum(method == 'POST' for method, _ in calls)}
+        if (not details['frame_changed'] or not details['action_frame_changed']
+                or not any(p['display'] and not p['headless'] for p in chromium)
+                or ledger != '1' or Site.submissions != 1
+                or after.url != origin + '/confirmation'
+                or not expired_denied or len(calls) != before_expired):
+            raise RuntimeError('linked headed submission disagrees')
+        store.close()
+        store = None
+        first_exit = stop(pinch)
+        pinch = None
+        pinch_log.close()
+        if first_exit != 0:
+            raise RuntimeError('initial PinchTab teardown failed')
+        restarted_log = (BASE / 'pinchtab-restart.log').open('xb')
+        restarted = subprocess.Popen(
+            ['/test-deps/pinchtab', 'server', '--bind', '127.0.0.1', '--port', '9867', '--headed'],
+            env=env, stdin=subprocess.DEVNULL, stdout=restarted_log,
+            stderr=subprocess.STDOUT, start_new_session=True)
+        for _ in range(100):
+            if restarted.poll() is not None:
+                raise RuntimeError('restarted PinchTab exited')
+            try:
+                if api('/health').get('status') == 'ok':
+                    break
+            except (urllib.error.URLError, TimeoutError):
+                pass
+            time.sleep(0.1)
+        else:
+            raise RuntimeError('restarted PinchTab not ready')
+        second_generation = f'pinchtab-{restarted.pid}-{Path(f"/proc/{restarted.pid}/stat").read_text().rsplit(") ", 1)[1].split()[19]}'
+        if second_generation == generation:
+            raise RuntimeError('PinchTab generation unchanged')
+        original_connect = http.client.HTTPConnection.connect
+        def forbidden_connect(_connection):
+            raise RuntimeError('stale transport reached HTTP connection')
+        http.client.HTTPConnection.connect = forbidden_connect
+        try:
+            try:
+                client.observe()
+            except NativeDenied:
+                transport_restart_denied = True
+            else:
+                raise RuntimeError('stale transport accepted replacement')
+        finally:
+            http.client.HTTPConnection.connect = original_connect
+        fixture.observed = replace(native_target, native_session=second_generation)
+        fixture.now = 10.0
+        store = fixture.store()
+        before_stale = len(calls)
+        try:
+            client.action(kind='click', ref=ref,
+                          input_scope=lambda: store.native_input_scope('admitted'))
+        except Denied:
+            stale_denied = True
+        else:
+            stale_denied = False
+        if not stale_denied or len(calls) != before_stale or Site.submissions != 1:
+            raise RuntimeError('stale input escaped restart fence')
+        details.update({'initial_pinchtab_exit': first_exit,
+                        'restarted_generation': second_generation,
+                        'transport_restart_denied_without_connect': transport_restart_denied,
+                        'stale_input_denied': stale_denied,
+                        'stale_wire_requests': len(calls) - before_stale})
+        qualified = True
+    finally:
+        active_error = sys.exc_info()[0] is not None
+        cleanup_errors = []
+        for name, callback in (
+            ('store', lambda: store.close() if store is not None else None),
+            ('watcher', lambda: stop(watcher) if watcher is not None else None),
+            ('pinchtab', lambda: stop(pinch)),
+            ('restarted_pinchtab', lambda: stop(restarted)),
+            ('kasm', lambda: stop(kasm)),
+            ('site', lambda: (site.shutdown(), site.server_close(), thread.join(timeout=3)) if site is not None else None),
+        ):
+            try:
+                details[name + '_exit'] = callback()
+            except BaseException:
+                cleanup_errors.append(name)
+        for stream in (watcher_log, pinch_log, restarted_log, kasm_log):
+            if stream is not None:
+                stream.close()
+        details['site_thread_stopped'] = thread is None or not thread.is_alive()
+        details['cleanup_errors'] = cleanup_errors
+        details['status'] = ('linked_headed_submission_passed' if qualified and not cleanup_errors
+                             and details['kasm_exit'] == 0
+                             and details['restarted_pinchtab_exit'] == 0
+                             and details['site_thread_stopped'] else 'blocked')
+        (BASE / 'result.json').write_text(json.dumps(details, sort_keys=True, indent=2) + '\n')
+        if details['status'] != 'linked_headed_submission_passed' and not active_error:
+            raise RuntimeError('linked probe cleanup incomplete')
+    print(json.dumps(details, sort_keys=True))
+
+if __name__ == '__main__':
+    main()
