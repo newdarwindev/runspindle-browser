@@ -31,6 +31,21 @@ def _id(value: str) -> str:
     return value
 
 
+def _origin(value: str) -> str:
+    if (type(value) is not str or any(c.isspace() or ord(c) < 32 or ord(c) == 127
+                                       for c in value)):
+        raise NativeDenied("native binding denied")
+    try:
+        parsed = urlsplit(value)
+        parsed.port
+    except ValueError:
+        raise NativeDenied("native binding denied") from None
+    if (parsed.scheme != "https" or not parsed.hostname
+            or parsed.username is not None or parsed.password is not None):
+        raise NativeDenied("native binding denied")
+    return parsed.scheme + "://" + parsed.netloc
+
+
 @dataclass(frozen=True)
 class TabObservation:
     instance_id: str
@@ -42,11 +57,12 @@ class TabObservation:
 
 
 class PinchTabNative:
-    """Talk only to one preselected local PinchTab instance and tab."""
+    """Talk only to one preselected instance, tab and trusted Target origin."""
 
     def __init__(
         self, *, host: str, port: int, token: str, instance_id: str,
-        profile_id: str, tab_id: str, timeout: float = 2.0,
+        profile_id: str, tab_id: str, expected_origin: str,
+        timeout: float = 2.0,
     ) -> None:
         if host not in ("127.0.0.1", "::1") or type(port) is not int or not 1 <= port <= 65535:
             raise NativeDenied("native endpoint denied")
@@ -58,6 +74,9 @@ class PinchTabNative:
         self.instance_id, self.profile_id, self.tab_id = map(
             _id, (instance_id, profile_id, tab_id)
         )
+        self.expected_origin = _origin(expected_origin)
+        if self.expected_origin != expected_origin:
+            raise NativeDenied("native binding denied")
         self._timeout = float(timeout)
 
     def _request(self, method: str, route: str, body: dict[str, str] | None = None) -> bytes:
@@ -107,12 +126,7 @@ class PinchTabNative:
                 or type(matches[0].get("url")) is not str):
             raise NativeDenied("native binding denied")
         url = matches[0]["url"]
-        try:
-            parsed = urlsplit(url)
-            hostname = parsed.hostname
-        except ValueError:
-            raise NativeDenied("native binding denied") from None
-        if parsed.scheme not in ("http", "https") or not hostname:
+        if _origin(url) != self.expected_origin:
             raise NativeDenied("native binding denied")
         snapshot = self._request("GET", f"/tabs/{self.tab_id}/snapshot")
         try:
@@ -161,6 +175,4 @@ class PinchTabNative:
             if type(result) is not dict or result.get("success") is not True:
                 raise NativeDenied("native response denied")
             after = self.observe()
-            if after.url != before.url:
-                raise NativeDenied("native binding denied")
             return after

@@ -17,10 +17,12 @@ class Fixture(BaseHTTPRequestHandler):
     profile = "prof_1"
     tab = "tab_1"
     tab_instance = "inst_1"
+    url = "https://example.test/site"
+    navigation_url: str | None = None
     action_status = 200
     action_result: object = {"success": True, "result": {}}
     snapshot_result: object = {
-        "url": "http://127.0.0.1/site", "nodes": [{"ref": "e5"}],
+        "url": "https://example.test/site", "nodes": [{"ref": "e5"}],
         "count": 1, "vocabularyToken": "ep_ABCDEFGHIJKLMNOPQRST",
     }
 
@@ -43,10 +45,13 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/instances/inst_1":
             self.send({"id": "inst_1", "profileId": self.profile, "status": "running"})
         elif self.path == "/instances/inst_1/tabs?fresh=1":
-            self.send([{"id": self.tab, "instanceId": self.tab_instance, "url": "http://127.0.0.1/site"}])
+            self.send([{"id": self.tab, "instanceId": self.tab_instance, "url": self.url}])
         elif self.path == "/tabs/tab_1/snapshot":
             self.send(self.snapshot_result)
         elif self.path == "/tabs/tab_1/action":
+            if self.navigation_url is not None:
+                type(self).url = self.navigation_url
+                type(self).snapshot_result = {**self.snapshot_result, "url": self.navigation_url}
             self.send(self.action_result, self.action_status)
         else:
             self.send({}, 404)
@@ -61,10 +66,12 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.profile = "prof_1"
         Fixture.tab = "tab_1"
         Fixture.tab_instance = "inst_1"
+        Fixture.url = "https://example.test/site"
+        Fixture.navigation_url = None
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
         Fixture.snapshot_result = {
-            "url": "http://127.0.0.1/site", "nodes": [{"ref": "e5"}],
+            "url": "https://example.test/site", "nodes": [{"ref": "e5"}],
             "count": 1, "vocabularyToken": "ep_ABCDEFGHIJKLMNOPQRST",
         }
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
@@ -74,6 +81,7 @@ class PinchTabTransportTests(unittest.TestCase):
             host="127.0.0.1", port=self.server.server_port,
             token="synthetic-token", instance_id="inst_1",
             profile_id="prof_1", tab_id="tab_1",
+            expected_origin="https://example.test",
         )
 
     def tearDown(self):
@@ -83,7 +91,7 @@ class PinchTabTransportTests(unittest.TestCase):
 
     def test_exact_bound_snapshot_and_one_native_action(self):
         result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
-        self.assertEqual(result.url, "http://127.0.0.1/site")
+        self.assertEqual(result.url, "https://example.test/site")
         self.assertEqual(len(result.snapshot_sha256), 64)
         self.assertEqual([x[:2] for x in Fixture.calls], [
             ("GET", "/instances/inst_1"),
@@ -114,7 +122,9 @@ class PinchTabTransportTests(unittest.TestCase):
 
     def test_rejects_remote_endpoint_and_unbounded_action(self):
         with self.assertRaises(NativeDenied):
-            PinchTabNative(host="example.com", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1")
+            PinchTabNative(host="example.com", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://example.test")
+        with self.assertRaises(NativeDenied):
+            PinchTabNative(host="127.0.0.1", port=9867, token="x", instance_id="inst_1", profile_id="prof_1", tab_id="tab_1", expected_origin="https://@example.test")
         with self.assertRaises(NativeDenied):
             self.client.action(kind="evaluate", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(Fixture.calls, [])
@@ -169,7 +179,7 @@ class PinchTabTransportTests(unittest.TestCase):
     def test_unbound_or_stale_snapshot_denies_before_action(self):
         good = Fixture.snapshot_result
         for changed in (
-            {**good, "url": "http://127.0.0.1/other"},
+            {**good, "url": "https://example.test/other"},
             {**good, "nodes": [], "count": 0},
             {**good, "nodes": [{"ref": "e5"}, {"ref": "e5"}], "count": 2},
             {**good, "vocabularyToken": ""},
@@ -181,6 +191,17 @@ class PinchTabTransportTests(unittest.TestCase):
                 with self.assertRaises(NativeDenied):
                     self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
+
+    def test_same_origin_navigation_is_observed_after_click(self):
+        Fixture.navigation_url = "https://example.test/confirmation"
+        result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(result.url, Fixture.navigation_url)
+
+    def test_cross_origin_navigation_is_denied_after_click(self):
+        Fixture.navigation_url = "https://elsewhere.test/confirmation"
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
     def test_durable_pending_transfer_blocks_http_after_store_restart(self):
         with tempfile.TemporaryDirectory() as root:
