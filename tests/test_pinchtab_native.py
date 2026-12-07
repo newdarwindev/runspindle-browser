@@ -16,6 +16,10 @@ class Fixture(BaseHTTPRequestHandler):
     tab_instance = "inst_1"
     action_status = 200
     action_result: object = {"success": True, "result": {}}
+    snapshot_result: object = {
+        "url": "http://127.0.0.1/site", "nodes": [{"ref": "e5"}],
+        "count": 1, "vocabularyToken": "ep_ABCDEFGHIJKLMNOPQRST",
+    }
 
     def log_message(self, *_args):
         pass
@@ -38,7 +42,7 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/instances/inst_1/tabs?fresh=1":
             self.send([{"id": self.tab, "instanceId": self.tab_instance, "url": "http://127.0.0.1/site"}])
         elif self.path == "/tabs/tab_1/snapshot":
-            self.send({"nodes": []})
+            self.send(self.snapshot_result)
         elif self.path == "/tabs/tab_1/action":
             self.send(self.action_result, self.action_status)
         else:
@@ -56,6 +60,10 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.tab_instance = "inst_1"
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
+        Fixture.snapshot_result = {
+            "url": "http://127.0.0.1/site", "nodes": [{"ref": "e5"}],
+            "count": 1, "vocabularyToken": "ep_ABCDEFGHIJKLMNOPQRST",
+        }
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -83,7 +91,10 @@ class PinchTabTransportTests(unittest.TestCase):
             ("GET", "/instances/inst_1/tabs?fresh=1"),
             ("GET", "/tabs/tab_1/snapshot"),
         ])
-        self.assertEqual(json.loads(Fixture.calls[3][2]), {"kind": "click", "ref": "e5"})
+        self.assertEqual(json.loads(Fixture.calls[3][2]), {
+            "kind": "click", "ref": "e5", "vocab": "ep_ABCDEFGHIJKLMNOPQRST",
+            "vocabTab": "tab_1",
+        })
 
     def test_changed_profile_or_tab_denies_before_action(self):
         for attribute, value in (("profile", "prof_other"), ("tab", "tab_other"),
@@ -151,6 +162,22 @@ class PinchTabTransportTests(unittest.TestCase):
                 with self.assertRaises(NativeDenied):
                     self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_unbound_or_stale_snapshot_denies_before_action(self):
+        good = Fixture.snapshot_result
+        for changed in (
+            {**good, "url": "http://127.0.0.1/other"},
+            {**good, "nodes": [], "count": 0},
+            {**good, "nodes": [{"ref": "e5"}, {"ref": "e5"}], "count": 2},
+            {**good, "vocabularyToken": ""},
+            {**good, "truncated": True},
+        ):
+            with self.subTest(snapshot=changed):
+                Fixture.calls = []
+                Fixture.snapshot_result = changed
+                with self.assertRaises(NativeDenied):
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
 
 
 if __name__ == "__main__":

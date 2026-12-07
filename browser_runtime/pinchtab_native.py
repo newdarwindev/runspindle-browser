@@ -37,6 +37,8 @@ class TabObservation:
     tab_id: str
     url: str
     snapshot_sha256: str
+    vocabulary_token: str
+    refs: frozenset[str]
 
 
 class PinchTabNative:
@@ -113,7 +115,28 @@ class PinchTabNative:
         if parsed.scheme not in ("http", "https") or not hostname:
             raise NativeDenied("native binding denied")
         snapshot = self._request("GET", f"/tabs/{self.tab_id}/snapshot")
-        return TabObservation(self.instance_id, self.tab_id, url, hashlib.sha256(snapshot).hexdigest())
+        try:
+            document = json.loads(snapshot)
+        except (UnicodeError, ValueError):
+            raise NativeDenied("native snapshot denied") from None
+        if type(document) is not dict or document.get("url") != url:
+            raise NativeDenied("native snapshot denied")
+        nodes = document.get("nodes")
+        token = document.get("vocabularyToken")
+        if (type(nodes) is not list or type(document.get("count")) is not int
+                or document["count"] != len(nodes) or document.get("truncated") is True
+                or type(token) is not str or re.fullmatch(r"ep_[A-Z2-7]{20}", token) is None
+                or any(type(node) is not dict for node in nodes)):
+            raise NativeDenied("native snapshot denied")
+        refs = [node.get("ref") for node in nodes if node.get("ref") is not None]
+        if (len(refs) != len(set(refs)) or any(
+                type(ref) is not str or not re.fullmatch(r"e[0-9]{1,8}", ref)
+                for ref in refs)):
+            raise NativeDenied("native snapshot denied")
+        return TabObservation(
+            self.instance_id, self.tab_id, url, hashlib.sha256(snapshot).hexdigest(),
+            token, frozenset(refs),
+        )
 
     def action(
         self, *, kind: str, ref: str,
@@ -129,7 +152,12 @@ class PinchTabNative:
             if admitted is not True:
                 raise NativeDenied("native action denied")
             before = self.observe()
-            result = self._json("POST", f"/tabs/{self.tab_id}/action", {"kind": kind, "ref": ref})
+            if ref not in before.refs:
+                raise NativeDenied("native action denied")
+            result = self._json("POST", f"/tabs/{self.tab_id}/action", {
+                "kind": kind, "ref": ref,
+                "vocab": before.vocabulary_token, "vocabTab": self.tab_id,
+            })
             if type(result) is not dict or result.get("success") is not True:
                 raise NativeDenied("native response denied")
             after = self.observe()
