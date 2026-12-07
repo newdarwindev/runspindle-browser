@@ -313,11 +313,11 @@ def main():
                                   input_scope=lambda: contextlib.nullcontext(admitted))
             with opener.open(origin + '/ledger', timeout=3) as response:
                 ledger = response.read().decode()
-        after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
-        end = time.monotonic() + 3
-        while after_frame.sha256 == pre_action.sha256 and time.monotonic() < end:
-            time.sleep(0.1)
             after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
+            end = time.monotonic() + 3
+            while after_frame.sha256 == pre_action.sha256 and time.monotonic() < end:
+                time.sleep(0.1)
+                after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         fixture.grant = replace(fixture.grant, effect=replace(
             fixture.grant.effect, deadline=fixture.now - 1.0))
         before_expired = len(calls)

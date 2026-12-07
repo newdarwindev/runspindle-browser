@@ -162,8 +162,11 @@ pointer and key events before the action; the X event observer on the active
 Chromium window and pointer
 position remain unchanged and the site ledger remains zero. A local X positive
 control then moves the pointer, and a new frame is captured just
-before the authorized action. A durable synthetic
-lease denies input after expiry. The linked probe then performs a synthetic
+before the authorized action. A durable synthetic input scope stays held
+through the PinchTab action, independent HTTPS ledger
+readback, and KasmVNC frame confirmation, so a transfer cannot interleave
+between these observations. The same lease denies input after expiry. The
+linked probe then performs a synthetic
 agent-to-human takeover and times out a synthetic human-to-agent handback
 after the durable pending epoch is written. Reopening the lease leaves the
 handback pending, denies both old human and new agent native input before
