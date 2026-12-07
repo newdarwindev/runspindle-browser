@@ -80,7 +80,10 @@ class PinchTabNative:
             raise NativeDenied("native binding denied")
         self._timeout = float(timeout)
 
-    def _request(self, method: str, route: str, body: dict[str, str] | None = None) -> bytes:
+    def _request(
+        self, method: str, route: str, body: dict[str, object] | None = None,
+        *, expected_tab: str | None = None, require_tab_header: bool = False,
+    ) -> bytes:
         connection = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
         payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
         try:
@@ -93,15 +96,23 @@ class PinchTabNative:
             raw = response.read(_MAX_BODY + 1)
             if response.status != 200 or len(raw) > _MAX_BODY:
                 raise NativeDenied("native response denied")
+            resolved_tab = response.getheader("X-PinchTab-Tab-Id")
+            if expected_tab is not None and (
+                    (require_tab_header and resolved_tab is None)
+                    or (resolved_tab is not None and resolved_tab != expected_tab)):
+                raise NativeDenied("native binding denied")
             return raw
         except (OSError, http.client.HTTPException, TimeoutError):
             raise NativeDenied("native transport denied") from None
         finally:
             connection.close()
 
-    def _json(self, method: str, route: str, body: dict[str, str] | None = None) -> object:
+    def _json(
+        self, method: str, route: str, body: dict[str, object] | None = None,
+        *, expected_tab: str | None = None,
+    ) -> object:
         try:
-            result = json.loads(self._request(method, route, body))
+            result = json.loads(self._request(method, route, body, expected_tab=expected_tab))
             if type(result) in (dict, list):
                 return result
         except (UnicodeError, ValueError):
@@ -135,7 +146,10 @@ class PinchTabNative:
         url = matches[0]["url"]
         if _origin(url) != self.expected_origin:
             raise NativeDenied("native binding denied")
-        snapshot = self._request("GET", f"/tabs/{self.tab_id}/snapshot")
+        snapshot = self._request(
+            "GET", f"/tabs/{self.tab_id}/snapshot",
+            expected_tab=self.tab_id, require_tab_header=True,
+        )
         try:
             document = json.loads(snapshot)
         except (UnicodeError, ValueError):
@@ -179,7 +193,7 @@ class PinchTabNative:
                 "kind": kind, "ref": ref,
                 "vocab": before.vocabulary_token, "vocabTab": self.tab_id,
                 "autoSwitch": False,
-            })
+            }, expected_tab=self.tab_id)
             if (type(result) is not dict or result.get("success") is not True
                     or (type(result.get("result")) is dict
                         and "switchedToTab" in result["result"])):

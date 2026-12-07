@@ -20,6 +20,8 @@ class Fixture(BaseHTTPRequestHandler):
     url = "https://example.test/site"
     navigation_url: str | None = None
     popup_tab = False
+    resolved_tab: str | None = "tab_1"
+    action_resolved_tab: str | None = None
     action_status = 200
     action_result: object = {"success": True, "result": {}}
     snapshot_result: object = {
@@ -35,6 +37,10 @@ class Fixture(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
+        if self.path == "/tabs/tab_1/snapshot" and self.resolved_tab is not None:
+            self.send_header("X-PinchTab-Tab-Id", self.resolved_tab)
+        if self.path == "/tabs/tab_1/action" and self.action_resolved_tab is not None:
+            self.send_header("X-PinchTab-Tab-Id", self.action_resolved_tab)
         self.end_headers()
         self.wfile.write(raw)
 
@@ -76,6 +82,8 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.url = "https://example.test/site"
         Fixture.navigation_url = None
         Fixture.popup_tab = False
+        Fixture.resolved_tab = "tab_1"
+        Fixture.action_resolved_tab = None
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
         Fixture.snapshot_result = {
@@ -186,6 +194,21 @@ class PinchTabTransportTests(unittest.TestCase):
 
     def test_popup_switch_result_is_not_reported_as_bound_tab_success(self):
         Fixture.action_result = {"success": True, "result": {"switchedToTab": "other_tab"}}
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_snapshot_resolved_tab_header_must_match_bound_tab(self):
+        for resolved in (None, "other_tab"):
+            with self.subTest(resolved=resolved):
+                Fixture.calls = []
+                Fixture.resolved_tab = resolved
+                with self.assertRaises(NativeDenied):
+                    self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
+                self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
+
+    def test_action_resolved_tab_header_cannot_name_another_tab(self):
+        Fixture.action_resolved_tab = "other_tab"
         with self.assertRaises(NativeDenied):
             self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
