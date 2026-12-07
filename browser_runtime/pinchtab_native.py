@@ -95,11 +95,14 @@ class PinchTabNative:
             self.instance_id, self.profile_id, "running"
         ):
             raise NativeDenied("native binding denied")
-        tabs = self._json("GET", f"/instances/{self.instance_id}/tabs")
+        # The orchestrator caches this route unless fresh=1 is requested.
+        # Action admission and post-action readback need current tab binding.
+        tabs = self._json("GET", f"/instances/{self.instance_id}/tabs?fresh=1")
         if type(tabs) is not list:
             raise NativeDenied("native binding denied")
         matches = [tab for tab in tabs if type(tab) is dict and tab.get("id", tab.get("tabId")) == self.tab_id]
-        if len(matches) != 1 or type(matches[0].get("url")) is not str:
+        if (len(matches) != 1 or matches[0].get("instanceId") != self.instance_id
+                or type(matches[0].get("url")) is not str):
             raise NativeDenied("native binding denied")
         url = matches[0]["url"]
         try:
