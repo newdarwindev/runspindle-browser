@@ -20,7 +20,7 @@ consent must leave the fixture vault unwritten. The JSON report distinguishes
 missing or mismatched dependencies, failed execution, and actual passing
 readback, without exporting credentials or input.
 
-The top-level check can now run the pinned PinchTab and KasmVNC probes after
+The top-level check runs the pinned PinchTab, KasmVNC, and linked headed probes after
 the OpenBao account slice. Supply all four native arguments from a clean,
 reviewed Browser checkout:
 
@@ -34,12 +34,13 @@ python3 -B tools/live_gateway_acceptance.py \
   --evidence-root /srv/builds/runspindle-quality/native-browser-20261207/evidence
 ```
 
-The report carries each passing sublane's exact receipt path and digest and
-the common clean source head. The three sublanes use separate isolated
-network namespaces and synthetic authorities; the account slice uses
-Chromium DevTools, not PinchTab. The command still exits 78 after all three
-pass because a shared authenticated gateway, integrated timeout/handback,
-and production admission have not been qualified. Partial native arguments
+The versioned report carries each passing sublane's exact receipt path and
+digest and the common clean source head. The account and native probes use
+separate isolated network namespaces and synthetic authorities; the linked
+native probe places PinchTab and KasmVNC on one display, while the account
+slice uses Chromium DevTools. The command still exits 78 after all four pass
+because production authentication, active viewer handback and CI admission
+have not been qualified. Partial native arguments
 fail closed in the report. No loopback full-gateway coverage is claimed.
 The existing synthetic control tests do not speak to a real viewer:
 
@@ -48,8 +49,7 @@ python3 -m unittest discover -s tests -p test_passive_control_status.py
 python3 -m unittest discover -s tests -p test_control_reconciliation.py
 ```
 
-The full lane needs reviewed upstream pins and real native adapters. Its
-next assertions are: a captured browser observation matches the active
+The remaining production lane needs a captured browser observation matching the active
 account and origin; the independent fixture ledger confirms the exact
 submission; the passive viewer cannot affect a browser-observed input
 counter; after timeout and a gateway restart, old commands remain fenced
