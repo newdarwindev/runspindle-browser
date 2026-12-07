@@ -4,6 +4,7 @@ import socketserver
 import struct
 import threading
 import unittest
+import hashlib
 from contextlib import contextmanager, nullcontext
 
 from browser_runtime.kasmvnc_native import KasmVNCPassive, PassiveDenied, _vnc_response
@@ -18,6 +19,9 @@ class RFBFixture(socketserver.BaseRequestHandler):
     security = b"\x01\x02"
     success = True
     frame = False
+    partial_frame = False
+    split_frame = False
+    overlap_frame = False
 
     def handle(self):
         self.request.settimeout(2)
@@ -35,7 +39,10 @@ class RFBFixture(socketserver.BaseRequestHandler):
         if not self.success:
             return
         self.observed.append(self.request.recv(1))
-        width, height = (1, 1) if self.frame else (800, 600)
+        width, height = (
+            (2 if self.partial_frame or self.split_frame or self.overlap_frame else 1, 1)
+            if self.frame else (800, 600)
+        )
         server_init = (
             struct.pack(">HH", width, height)
             + b"\x20" + b"\0" * 15
@@ -50,7 +57,11 @@ class RFBFixture(socketserver.BaseRequestHandler):
                 return result
             self.observed.append(receive(8))
             self.observed.append(receive(10))
-            self.request.sendall(b"\0\0\0\x01" + struct.pack(">HHHHi", 0, 0, 1, 1, 0) + b"\x01\x02\x03\x04")
+            rectangles = [struct.pack(">HHHHi", 0, 0, 1, 1, 0) + b"\x01\x02\x03\x04"]
+            if self.split_frame or self.overlap_frame:
+                x = 0 if self.overlap_frame else 1
+                rectangles.append(struct.pack(">HHHHi", x, 0, 1, 1, 0) + b"\x05\x06\x07\x08")
+            self.request.sendall(b"\0\0" + struct.pack(">H", len(rectangles)) + b"".join(rectangles))
         try:
             self.request.settimeout(0.2)
             extra = self.request.recv(64)
@@ -72,6 +83,9 @@ class PassiveTransportTests(unittest.TestCase):
         RFBFixture.security = b"\x01\x02"
         RFBFixture.success = True
         RFBFixture.frame = False
+        RFBFixture.partial_frame = False
+        RFBFixture.split_frame = False
+        RFBFixture.overlap_frame = False
         self.server = RFBServer(("127.0.0.1", 0), RFBFixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -116,6 +130,27 @@ class PassiveTransportTests(unittest.TestCase):
         with self.assertRaises(PassiveDenied):
             self.client.connect(view_scope=lambda: nullcontext(False))
         self.assertEqual(RFBFixture.observed, [])
+
+    def test_partial_frame_cannot_be_reported_as_display_snapshot(self):
+        RFBFixture.frame = True
+        RFBFixture.partial_frame = True
+        with self.assertRaises(PassiveDenied):
+            self.client.snapshot(view_scope=lambda: nullcontext(True))
+        self.assertIsNone(self.client._stream)
+
+    def test_split_frame_is_assembled_in_display_order(self):
+        RFBFixture.frame = True
+        RFBFixture.split_frame = True
+        frame = self.client.snapshot(view_scope=lambda: nullcontext(True))
+        self.assertEqual((frame.display.width, frame.display.height), (2, 1))
+        self.assertEqual(frame.sha256, hashlib.sha256(bytes(range(1, 9))).hexdigest())
+
+    def test_overlapping_rectangles_are_denied(self):
+        RFBFixture.frame = True
+        RFBFixture.overlap_frame = True
+        with self.assertRaises(PassiveDenied):
+            self.client.snapshot(view_scope=lambda: nullcontext(True))
+        self.assertIsNone(self.client._stream)
 
     def test_read_only_authentication_must_succeed(self):
         RFBFixture.success = False

@@ -133,7 +133,9 @@ class KasmVNCPassive:
                 rectangles = struct.unpack(">H", update[2:])[0]
                 if update[:2] != b"\0\0" or not 1 <= rectangles <= 32:
                     raise PassiveDenied("passive frame denied")
-                digest = hashlib.sha256()
+                pixels = bytearray(display.width * display.height * pixel_bytes)
+                covered = bytearray(display.width * display.height)
+                covered_count = 0
                 total = 0
                 for _ in range(rectangles):
                     header = _read_exact(stream, 12)
@@ -144,12 +146,26 @@ class KasmVNCPassive:
                             or x + width > display.width or y + height > display.height
                             or total > 16 * 1024 * 1024):
                         raise PassiveDenied("passive frame denied")
-                    digest.update(header)
+                    rectangle = bytearray()
                     while length:
                         part = _read_exact(stream, min(length, 4096))
-                        digest.update(part)
+                        rectangle.extend(part)
                         length -= len(part)
-                return Frame(display, digest.hexdigest())
+                    for row in range(height):
+                        pixel_start = (y + row) * display.width + x
+                        pixel_end = pixel_start + width
+                        if any(covered[pixel_start:pixel_end]):
+                            raise PassiveDenied("passive frame denied")
+                        covered[pixel_start:pixel_end] = b"\x01" * width
+                        byte_start = pixel_start * pixel_bytes
+                        source_start = row * width * pixel_bytes
+                        pixels[byte_start:byte_start + width * pixel_bytes] = (
+                            rectangle[source_start:source_start + width * pixel_bytes]
+                        )
+                    covered_count += width * height
+                if covered_count != display.width * display.height:
+                    raise PassiveDenied("passive frame denied")
+                return Frame(display, hashlib.sha256(pixels).hexdigest())
             except OSError:
                 raise PassiveDenied("passive frame denied") from None
             finally:
