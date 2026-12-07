@@ -154,7 +154,12 @@ try:
     if (after.url != origin+'/confirmation' or ledger != '1'
             or Site.submissions != 1 or len(wire_actions) != 1
             or wire_actions[0].get('success') is not True):
-        raise RuntimeError('independent native fixture readback disagrees')
+        raise RuntimeError('independent native fixture readback disagrees: '+json.dumps({
+            'after_url':after.url, 'expected_url':origin+'/confirmation',
+            'ledger':ledger, 'submissions':Site.submissions,
+            'action_count':len(wire_actions),
+            'action_success':wire_actions[0].get('success') if wire_actions else None,
+        },sort_keys=True))
     qualified=True
 finally:
     if server.poll() is None:
