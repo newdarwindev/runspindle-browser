@@ -1,12 +1,15 @@
 from __future__ import annotations
 
 import json
+import tempfile
 import threading
 import unittest
 from contextlib import contextmanager, nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative
+from browser_runtime.effects import Denied
+from tests.test_control_leases import AGENT, HUMAN, ControlFixture
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -178,6 +181,37 @@ class PinchTabTransportTests(unittest.TestCase):
                 with self.assertRaises(NativeDenied):
                     self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
+
+    def test_durable_pending_transfer_blocks_http_after_store_restart(self):
+        with tempfile.TemporaryDirectory() as root:
+            authority = ControlFixture(root)
+            store = authority.store()
+            try:
+                authority.transition("initialize", None, AGENT, 0)
+                self.assertEqual(store.transfer("admitted"), "active")
+                authority.input(AGENT, 1)
+                self.client.action(
+                    kind="click", ref="e5",
+                    input_scope=lambda: store.native_input_scope("admitted"),
+                )
+                self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+                authority.transition("takeover", AGENT, HUMAN, 1)
+                authority.fence_error = True
+                with self.assertRaises(Denied):
+                    store.transfer("admitted")
+                store.close()
+                store = authority.store()
+                authority.input(AGENT, 1)
+                Fixture.calls = []
+                with self.assertRaises(Denied):
+                    self.client.action(
+                        kind="click", ref="e5",
+                        input_scope=lambda: store.native_input_scope("admitted"),
+                    )
+                self.assertEqual(Fixture.calls, [])
+            finally:
+                store.close()
 
 
 if __name__ == "__main__":
