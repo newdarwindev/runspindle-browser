@@ -360,6 +360,8 @@ def main():
         store = fixture.store()
         fixture.grant = PassiveStatus(handback_target, 20.0)
         handback_phase = store.status('admitted').phase
+        pending_passive_frame = viewer.snapshot(
+            view_scope=lambda: store.native_passive_scope('admitted'))
         before_handback_wire = len(calls)
         handback_input_denials = []
         for holder, epoch in ((AGENT, 3), (HUMAN, 2)):
@@ -385,7 +387,7 @@ def main():
                 or Site.submissions != 1):
             raise RuntimeError('uncertain handback admitted native input')
         details = {'status': 'linked_headed_submission_passed',
-                   'schema': 'runspindle.browser.linked-native-probe.v2',
+                   'schema': 'runspindle.browser.linked-native-probe.v3',
                    'source_head': os.environ.get('REVIEWED_HEAD'),
                    'pinchtab_sha256': PINCH_SHA, 'kasmvnc_sha256': KASM_SHA,
                    'chromium_sha256': digest('/usr/lib/chromium/chromium'),
@@ -411,6 +413,8 @@ def main():
                    'expired_wire_requests': len(calls) - before_expired,
                    'synthetic_handback_timeout_denied': handback_timeout_denied,
                    'synthetic_handback_phase_after_reopen': handback_phase,
+                   'pending_passive_view': 'admitted',
+                   'pending_passive_frame_sha256': pending_passive_frame.sha256,
                    'synthetic_handback_input_denials': handback_input_denials,
                    'synthetic_handback_wire_requests': len(calls) - before_handback_wire,
                    'handback_passive_pointer': [handback_pointer_before, handback_pointer_after],

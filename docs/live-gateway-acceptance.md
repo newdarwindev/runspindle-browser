@@ -170,7 +170,10 @@ linked probe then performs a synthetic
 agent-to-human takeover and times out a synthetic human-to-agent handback
 after the durable pending epoch is written. Reopening the lease leaves the
 handback pending, denies both old human and new agent native input before
-HTTP, and leaves the fixture ledger unchanged. Both VNC passwords still
+HTTP, and leaves the fixture ledger unchanged. While that handback is pending,
+an authenticated `native_passive_scope` admits one KasmVNC frame read without
+restoring input authority; its frame digest is recorded in the v3 receipt.
+Both VNC passwords still
 cannot move the X pointer. After a PinchTab server restart the pending
 epoch remains recorded and the stale native input ticket is denied. The old
 transport binding rejects the new listener before an HTTP connection. The
