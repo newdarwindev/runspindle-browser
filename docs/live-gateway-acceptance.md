@@ -151,14 +151,45 @@ under the disabled-input flags and positive mouse and keyboard events from a
 local X client. Each run
 retains its receipt, server log, event log, and wrapper log on `/srv/builds`.
 
+## Linked headed native source probe
+
+`tools/run_isolated_linked_native.py` launches the pinned KasmVNC X server and
+a headed PinchTab Chromium instance on the same isolated display. Its synthetic
+HTTPS site makes one button submission; a separate ledger reports exactly one,
+the selected PinchTab tab reaches the confirmation URL, and KasmVNC's passive
+frame changes after the authorized action. Both VNC passwords send attempted
+pointer and key events before the action; the X event observer on the active
+Chromium window and pointer
+position remain unchanged and the site ledger remains zero. A local X positive
+control then moves the pointer, and a new frame is captured just
+before the authorized action. A durable synthetic
+lease denies input after expiry and after a PinchTab server restart. The old
+transport binding rejects the new listener before an HTTP connection. The
+wrapper verifies the exact clean source head, all executable pins, the versioned
+receipt, server exits, site-thread shutdown and retained logs:
+
+```sh
+python3 -B tools/run_isolated_linked_native.py \
+  --pinchtab /srv/builds/runspindle-quality/native-browser-20261207/pinchtab-a62662027f23 \
+  --package /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/kasmvncserver_kali_kali-rolling_1.5.2_amd64.deb \
+  --xkasmvnc /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/extracted/usr/bin/Xkasmvnc \
+  --certutil /srv/builds/runspindle-quality/native-browser-20261207/nss-tools/usr/bin/certutil \
+  --evidence-root /srv/builds/runspindle-quality/native-browser-20261207/evidence \
+  --expected-head "$(git rev-parse HEAD)"
+```
+
+The linked probe supplies its own synthetic authority and does not authenticate
+a production principal or prove active human viewer input closure and handback.
+Its frame digest and fixture ledger are two independent observations, but the
+probe does not establish a general production input counter. The live gateway
+still needs a trusted launcher, authenticated authority, exact process/display
+ownership, active viewer handback and CI admission. This probe starts no guest.
+
 The durable `LeaseStore.native_input_scope` and `native_passive_scope` bind
 these transports to exact authenticated tickets on this host. Synthetic tests
 confirm pending transfers, expiry and a store restart deny old native input;
-an in-flight input scope blocks a concurrent transfer. The live gateway still
-needs a versioned native probe for pinned KasmVNC, exact server flag readback,
-active viewer input closure on handback, timeout/restart fencing across the
-actual processes, and independent browser input-counter readback. No full
-KasmVNC acceptance is claimed.
+an in-flight input scope blocks a concurrent transfer. No full KasmVNC
+production acceptance is claimed.
 
 This separately runnable entrypoint does not change the Actions gate,
 approve public workloads, or grant production authority.
