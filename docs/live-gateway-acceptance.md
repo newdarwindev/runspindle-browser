@@ -41,3 +41,15 @@ cannot satisfy those assertions.
 
 This separately runnable entrypoint does not change the Actions gate,
 approve public workloads, or grant production authority.
+
+## Alternate certutil pin for the disposable Linux test
+
+The original pin remains accepted. The additional amd64 executable was extracted
+without installation from Debian snapshot’s
+[libnss3-tools 2:3.129-1](https://snapshot.debian.org/file/e3f722fb82e0e9a9f2770702f2060477adaf29f0)
+(archive SHA-256 `ee4f6c0d27f9d7d462eb571b2bb407e55c47665455c2791a54ecaed21714f309`).
+The binary hash is pinned in the launcher. Pass it explicitly with
+`--certutil`; host system packages and trust stores are untouched. A Strix
+loopback fixture verified account registration, fresh-context login and
+independent action readback with this dependency in both Python modes. This
+does not qualify the native PinchTab/KasmVNC gateway.
