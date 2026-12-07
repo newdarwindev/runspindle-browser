@@ -13,6 +13,7 @@ class Fixture(BaseHTTPRequestHandler):
     calls: list[tuple[str, str, bytes]] = []
     profile = "prof_1"
     tab = "tab_1"
+    tab_instance = "inst_1"
     action_status = 200
 
     def log_message(self, *_args):
@@ -33,8 +34,8 @@ class Fixture(BaseHTTPRequestHandler):
             self.send({}, 401)
         elif self.path == "/instances/inst_1":
             self.send({"id": "inst_1", "profileId": self.profile, "status": "running"})
-        elif self.path == "/instances/inst_1/tabs":
-            self.send([{"id": self.tab, "instanceId": "inst_1", "url": "http://127.0.0.1/site"}])
+        elif self.path == "/instances/inst_1/tabs?fresh=1":
+            self.send([{"id": self.tab, "instanceId": self.tab_instance, "url": "http://127.0.0.1/site"}])
         elif self.path == "/tabs/tab_1/snapshot":
             self.send({"nodes": []})
         elif self.path == "/tabs/tab_1/action":
@@ -51,6 +52,7 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.calls = []
         Fixture.profile = "prof_1"
         Fixture.tab = "tab_1"
+        Fixture.tab_instance = "inst_1"
         Fixture.action_status = 200
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), Fixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
@@ -72,24 +74,27 @@ class PinchTabTransportTests(unittest.TestCase):
         self.assertEqual(len(result.snapshot_sha256), 64)
         self.assertEqual([x[:2] for x in Fixture.calls], [
             ("GET", "/instances/inst_1"),
-            ("GET", "/instances/inst_1/tabs"),
+            ("GET", "/instances/inst_1/tabs?fresh=1"),
             ("GET", "/tabs/tab_1/snapshot"),
             ("POST", "/tabs/tab_1/action"),
             ("GET", "/instances/inst_1"),
-            ("GET", "/instances/inst_1/tabs"),
+            ("GET", "/instances/inst_1/tabs?fresh=1"),
             ("GET", "/tabs/tab_1/snapshot"),
         ])
         self.assertEqual(json.loads(Fixture.calls[3][2]), {"kind": "click", "ref": "e5"})
 
     def test_changed_profile_or_tab_denies_before_action(self):
-        for attribute, value in (("profile", "prof_other"), ("tab", "tab_other")):
+        for attribute, value in (("profile", "prof_other"), ("tab", "tab_other"),
+                                 ("tab_instance", "inst_other")):
             with self.subTest(attribute=attribute):
                 setattr(Fixture, attribute, value)
                 Fixture.calls = []
                 with self.assertRaises(NativeDenied):
                     self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
                 self.assertFalse(any(method == "POST" for method, _, _ in Fixture.calls))
-                setattr(Fixture, attribute, "prof_1" if attribute == "profile" else "tab_1")
+                setattr(Fixture, attribute, {
+                    "profile": "prof_1", "tab": "tab_1", "tab_instance": "inst_1"
+                }[attribute])
 
     def test_rejects_remote_endpoint_and_unbounded_action(self):
         with self.assertRaises(NativeDenied):
