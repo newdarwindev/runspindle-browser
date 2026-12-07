@@ -163,6 +163,12 @@ class PinchTabNative:
         connection = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
         payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
         try:
+            # Bind the socket before the final process/listener check. If the
+            # listener was replaced between the first check and connect, deny
+            # before sending an action. A connected socket cannot silently
+            # retarget a replacement server after this check.
+            connection.connect()
+            self._server_binding.verify()
             connection.request(
                 method, route, body=payload,
                 headers={"Authorization": "Bearer " + self._token,

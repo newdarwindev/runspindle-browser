@@ -143,6 +143,12 @@ class PinchTabTransportTests(unittest.TestCase):
             self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(Fixture.calls, [])
 
+    def test_listener_replaced_during_connect_denies_before_post(self):
+        self.binding_verify.side_effect = [None, NativeDenied("native server binding denied")]
+        with self.assertRaises(NativeDenied):
+            self.client._request("POST", "/tabs/tab_1/action", {"kind": "click"})
+        self.assertEqual(Fixture.calls, [])
+
     def test_exact_bound_snapshot_and_one_native_action(self):
         result = self.client.action(kind="click", ref="e5", input_scope=lambda: nullcontext(True))
         self.assertEqual(result.url, "https://example.test/site")
