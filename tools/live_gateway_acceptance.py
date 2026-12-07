@@ -121,10 +121,24 @@ def run_lane(
         except Exception:
             # Do not export upstream errors, paths or fixture contents.
             reason = "native_sublane_failed"
+    issue93_passed = (
+        sublane == "passed"
+        and native["PinchTab"].get("status") == "transport_readback_restart_fence_passed"
+        and native["KasmVNC"].get("status") == "native_frame_and_server_input_rejection_passed"
+        and native["linked_headed_session"].get("status") == "linked_headed_submission_passed"
+        and native["fenced_handback_after_timeout_and_restart"] == "synthetic_pending_denial_passed"
+        and isinstance(native.get("source_head"), str)
+        and len(native["source_head"]) == 40
+    )
     return {
         "schema": "runspindle.browser.live-synthetic.v2",
         "status": "blocked",
         "reason": reason,
+        "issue93_conformance": {
+            "status": "passed" if issue93_passed else "not_qualified",
+            "evidence_class": "pinned_real_upstreams_loopback_synthetic_identities",
+            "source_head": native.get("source_head") if issue93_passed else None,
+        },
         "dependencies": dependencies,
         "live_account_readback": {"status": sublane, "receipt": receipt},
         "native_gateway": native,

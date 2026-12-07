@@ -33,6 +33,7 @@ class LiveGatewayAcceptance(unittest.TestCase):
         self.assertEqual(code, 78)
         self.assertEqual(result["live_account_readback"]["status"], "not_run")
         self.assertEqual(result["native_gateway"]["passive_view_no_input"], "not_run")
+        self.assertEqual(result["issue93_conformance"]["status"], "not_qualified")
         run.assert_not_called()
 
     @patch.object(lane, "run", side_effect=RuntimeError("SYNTHETIC_NEVER_PRINT"))
@@ -71,6 +72,11 @@ class LiveGatewayAcceptance(unittest.TestCase):
         self.assertEqual(code, 78)
         self.assertEqual(result["schema"], "runspindle.browser.live-synthetic.v2")
         self.assertEqual(result["reason"], "production_authority_and_active_handback_not_qualified")
+        self.assertEqual(result["issue93_conformance"], {
+            "status": "passed",
+            "evidence_class": "pinned_real_upstreams_loopback_synthetic_identities",
+            "source_head": head,
+        })
         self.assertEqual(result["native_gateway"]["source_head"], head)
         self.assertEqual(result["native_gateway"]["PinchTab"]["receipt_sha256"], "c" * 64)
         self.assertEqual(result["native_gateway"]["KasmVNC"]["receipt_sha256"], "d" * 64)
@@ -96,6 +102,7 @@ class LiveGatewayAcceptance(unittest.TestCase):
             )
         self.assertEqual(code, 78)
         self.assertEqual(result["reason"], "native_sublane_failed")
+        self.assertEqual(result["issue93_conformance"]["status"], "not_qualified")
         self.assertEqual(result["native_gateway"]["linked_headed_session"]["status"], "failed")
         self.assertEqual(result["native_gateway"]["KasmVNC"]["status"], "native_frame_and_server_input_rejection_passed")
         self.assertNotIn("SYNTHETIC_PRIVATE_LINKED_LOG", str(result))
