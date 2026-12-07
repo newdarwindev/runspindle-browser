@@ -105,8 +105,11 @@ def run(package: Path, executable: Path, evidence_root: Path, head: str) -> dict
             or receipt.get("adapter_sha256") != digest(ROOT / "browser_runtime/kasmvnc_native.py")
             or receipt.get("probe_sha256") != digest(WORKER)
             or receipt.get("passive_input_events") != 0
+            or receipt.get("passive_key_events") != 0
             or not isinstance(receipt.get("positive_control_events"), int)
             or receipt["positive_control_events"] < 1
+            or not isinstance(receipt.get("positive_key_events"), int)
+            or receipt["positive_key_events"] < 1
             or receipt.get("before") != [1, 1]
             or receipt.get("after_view") != [1, 1]
             or receipt.get("after_full") != [1, 1]
