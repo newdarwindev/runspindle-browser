@@ -76,6 +76,22 @@ class NativeControlScopes(unittest.TestCase):
             with self.store.native_passive_scope("admitted"):
                 pass
 
+    def test_pending_handoff_allows_passive_view_but_denies_input_after_restart(self):
+        self.fixture.transition("takeover", AGENT, HUMAN, 1)
+        self.fixture.fence_error = True
+        with self.assertRaises(Denied):
+            self.store.transfer("admitted")
+        self.store.close()
+        self.store = self.fixture.store()
+        self.addCleanup(self.store.close)
+        self.fixture.grant = PassiveStatus(target(2, "passive-native"), 20.0)
+        with self.store.native_passive_scope("admitted") as admitted:
+            self.assertIs(admitted, True)
+        self.fixture.input(AGENT, 1)
+        with self.assertRaises(Denied):
+            with self.store.native_input_scope("admitted", expected_target=target(1, "command")):
+                self.fail("pending handoff admitted old input")
+
 
 if __name__ == "__main__":
     unittest.main()

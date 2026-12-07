@@ -108,7 +108,7 @@ def run(
         raise RuntimeError(f"linked probe failed; evidence retained at {run_dir}")
     receipt_path = run_dir / "result.json"
     receipt = json.loads(receipt_path.read_text())
-    if (receipt.get("schema") != "runspindle.browser.linked-native-probe.v2"
+    if (receipt.get("schema") != "runspindle.browser.linked-native-probe.v3"
             or receipt.get("status") != "linked_headed_submission_passed"
             or receipt.get("source_head") != head
             or receipt.get("pinchtab_sha256") != PINCH_SHA
@@ -137,6 +137,10 @@ def run(
             or receipt.get("expired_wire_requests") != 0
             or receipt.get("synthetic_handback_timeout_denied") is not True
             or receipt.get("synthetic_handback_phase_after_reopen") != "pending"
+            or receipt.get("pending_passive_view") != "admitted"
+            or not isinstance(receipt.get("pending_passive_frame_sha256"), str)
+            or len(receipt["pending_passive_frame_sha256"]) != 64
+            or any(c not in "0123456789abcdef" for c in receipt["pending_passive_frame_sha256"])
             or receipt.get("synthetic_handback_phase_after_restart") != "pending"
             or receipt.get("synthetic_handback_input_denials") != [True, True]
             or receipt.get("synthetic_handback_wire_requests") != 0
