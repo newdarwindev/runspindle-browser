@@ -1,4 +1,5 @@
 import contextlib
+from dataclasses import replace
 import hashlib
 import http.server
 import json
@@ -16,6 +17,10 @@ import urllib.request
 
 sys.path.insert(0, '/source')
 from browser_runtime.pinchtab_native import PinchTabNative, _TransientNavigation
+from browser_runtime.control_leases import Transfer
+from browser_runtime.effects import Denied
+from tests.test_control_leases import AGENT, ControlFixture
+from tests.test_guarded_effects import TARGET
 
 if os.geteuid() == 0:
     raise RuntimeError('unprivileged native probe required')
@@ -84,10 +89,33 @@ config={
  'instanceDefaults':{'mode':'headless'},
 }
 Path(os.environ['PINCHTAB_CONFIG']).write_text(json.dumps(config))
-server_log=(base/'pinchtab-server.log').open('xb')
-server=subprocess.Popen(['/test-deps/pinchtab','server','--bind','127.0.0.1','--port','9867'],
-                        env=os.environ.copy(),stdout=server_log,stderr=subprocess.STDOUT,
-                        start_new_session=True)
+def start_server(log_name):
+    log=(base/log_name).open('xb')
+    process=subprocess.Popen(['/test-deps/pinchtab','server','--bind','127.0.0.1','--port','9867'],
+                             env=os.environ.copy(),stdout=log,stderr=subprocess.STDOUT,
+                             start_new_session=True)
+    return process,log
+
+def stop_server(process):
+    if process.poll() is None:
+        os.killpg(process.pid,signal.SIGTERM)
+        try: process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            os.killpg(process.pid,signal.SIGKILL); process.wait(timeout=3)
+    return process.returncode
+
+def process_generation(process):
+    if process.poll() is not None:
+        raise RuntimeError('PinchTab process is not running')
+    stat_fields=Path(f'/proc/{process.pid}/stat').read_text().rsplit(') ',1)[1].split()
+    return f'pinchtab-{process.pid}-{stat_fields[19]}'
+
+server,server_log=start_server('pinchtab-server.log')
+restarted_server=None
+restarted_log=None
+store=None
+initial_exit=None
+restarted_exit=None
 qualified=False
 
 def api(path, method='GET', body=None):
@@ -130,8 +158,10 @@ try:
        instance_id=instance['id'],profile_id=profile['id'],tab_id=tab_id,
        expected_origin=origin)
     wire_actions=[]
+    wire_requests=[]
     original_json=client._json
     def capture_action(*args,**kwargs):
+        wire_requests.append((args[0],args[1]))
         result=original_json(*args,**kwargs)
         if args[0]=='POST': wire_actions.append(result)
         return result
@@ -142,22 +172,46 @@ try:
     if observed.url != origin+'/' or len(buttons) != 1:
         raise RuntimeError('bound native button observation unavailable')
     ref=buttons[0]['ref']
-    after=client.action(kind='click',ref=ref,input_scope=lambda:contextlib.nullcontext(True))
+    first_generation=process_generation(server)
+    lease_dir=base/'synthetic-lease'
+    lease_dir.mkdir()
+    fixture=ControlFixture(lease_dir)
+    native_target=replace(
+        TARGET,
+        binding=replace(TARGET.binding,browser='native-fixture',tab=tab_id,
+                        origin=origin),
+        native_session=first_generation,frame=tab_id,frame_origin=origin,
+    )
+    fixture.observed=native_target
+    fixture.grant=Transfer(native_target,'initialize',None,AGENT,0,20.0)
+    store=fixture.store()
+    if store.transfer('admitted')!='active':
+        raise RuntimeError('synthetic durable native lease was not initialized')
+    prior=fixture.input(AGENT,1)
+    fixture.grant=replace(
+        prior,effect=replace(prior.effect,target=replace(
+            native_target,binding=replace(native_target.binding,operation='command'))),
+    )
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
-    end=time.monotonic()+3
-    while True:
-        with opener.open(origin+'/ledger',timeout=2) as response:
-            ledger=response.read().decode()
-        if ledger=='1' and after.url==origin+'/confirmation': break
-        if time.monotonic()>end: break
-        time.sleep(.05)
-        try:
-            after=client.observe()
-        except _TransientNavigation:
-            # The fresh tab inventory and snapshot can straddle navigation.
-            # This is read-only; the action is never replayed.
-            pass
+    # Hold the durable input writer through the native action and independent
+    # fixture readback, so transfer cannot interleave before effect closure.
+    with store.native_input_scope('admitted') as admitted:
+        after=client.action(kind='click',ref=ref,
+                            input_scope=lambda:contextlib.nullcontext(admitted))
+        end=time.monotonic()+3
+        while True:
+            with opener.open(origin+'/ledger',timeout=2) as response:
+                ledger=response.read().decode()
+            if ledger=='1' and after.url==origin+'/confirmation': break
+            if time.monotonic()>end: break
+            time.sleep(.05)
+            try:
+                after=client.observe()
+            except _TransientNavigation:
+                # The fresh tab inventory and snapshot can straddle navigation.
+                # This is read-only; the action is never replayed.
+                pass
     if (after.url != origin+'/confirmation' or ledger != '1'
             or Site.submissions != 1 or len(wire_actions) != 1
             or wire_actions[0].get('success') is not True):
@@ -167,19 +221,51 @@ try:
             'action_count':len(wire_actions),
             'action_success':wire_actions[0].get('success') if wire_actions else None,
         },sort_keys=True))
+    store.close()
+    store=None
+    initial_exit=stop_server(server)
+    server_log.close()
+    if initial_exit != 0:
+        raise RuntimeError('initial PinchTab server did not stop cleanly')
+    restarted_server,restarted_log=start_server('pinchtab-restart-server.log')
+    end=time.monotonic()+10
+    while True:
+        try:
+            if api('/health').get('status')=='ok': break
+        except (urllib.error.URLError,TimeoutError):
+            pass
+        if restarted_server.poll() is not None or time.monotonic()>end:
+            raise RuntimeError('restarted PinchTab server did not become healthy')
+        time.sleep(.1)
+    second_generation=process_generation(restarted_server)
+    if second_generation==first_generation:
+        raise RuntimeError('native process generation did not change')
+    fixture.observed=replace(native_target,native_session=second_generation)
+    store=fixture.store()
+    requests_before_stale=len(wire_requests)
+    try:
+        client.action(kind='click',ref=ref,
+                      input_scope=lambda:store.native_input_scope('admitted'))
+    except Denied:
+        stale_denied=True
+    else:
+        stale_denied=False
+    stale_wire_requests=len(wire_requests)-requests_before_stale
+    if not stale_denied or stale_wire_requests != 0 or Site.submissions != 1:
+        raise RuntimeError('stale native input escaped restart fence')
     qualified=True
 finally:
-    if server.poll() is None:
-        os.killpg(server.pid,signal.SIGTERM)
-        try: server.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            os.killpg(server.pid,signal.SIGKILL); server.wait(timeout=3)
+    if store is not None: store.close()
+    initial_exit=stop_server(server)
+    if restarted_server is not None:
+        restarted_exit=stop_server(restarted_server)
+        restarted_log.close()
     server_log.close()
     site.shutdown(); site.server_close(); thread.join(timeout=3)
-    if qualified and server.poll() == 0 and not thread.is_alive():
+    if qualified and initial_exit == 0 and restarted_exit == 0 and not thread.is_alive():
         receipt={
-            'schema':'runspindle.browser.pinchtab-native-probe.v1',
-            'status':'transport_and_fixture_readback_passed',
+            'schema':'runspindle.browser.pinchtab-native-probe.v2',
+            'status':'transport_readback_restart_fence_passed',
             'source_head':os.environ.get('REVIEWED_HEAD'),
             'pinchtab_source':'a62662027f233444c579c29fbe42ad90df0d5bc7',
             'pinchtab_sha256':hashlib.sha256(Path('/test-deps/pinchtab').read_bytes()).hexdigest(),
@@ -192,11 +278,18 @@ finally:
             'origin':origin, 'after_url':after.url,
             'submission_count':Site.submissions,
             'action_count':len(wire_actions),
-            'server_exit':server.poll(), 'site_thread_stopped':True,
+            'server_exit':initial_exit,'restarted_server_exit':restarted_exit,
+            'site_thread_stopped':True,
             'server_log':'pinchtab-server.log',
-            'scope':'native transport and independent synthetic fixture readback only',
+            'restarted_server_log':'pinchtab-restart-server.log',
+            'first_process_generation':first_generation,
+            'restarted_process_generation':second_generation,
+            'stale_input_denied':stale_denied,
+            'stale_wire_requests':stale_wire_requests,
+            'scope':'native transport, independent synthetic fixture readback, and process-backed synthetic lease restart fence only',
         }
         (base/'receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')
-    print(json.dumps({'qualified':qualified,'server_exit':server.poll(),
+    print(json.dumps({'qualified':qualified,'server_exit':initial_exit,
+                      'restarted_server_exit':restarted_exit,
                       'site_thread_stopped':not thread.is_alive(),
                       'evidence':str(base)},sort_keys=True),flush=True)

@@ -103,7 +103,8 @@ def run(pinchtab: Path, certutil: Path, evidence_root: Path, head: str) -> dict:
         raise RuntimeError(f"native probe failed; evidence retained at {run_dir}")
     receipt_path = run_dir / "receipt.json"
     receipt = json.loads(receipt_path.read_text())
-    if (receipt.get("status") != "transport_and_fixture_readback_passed"
+    if (receipt.get("schema") != "runspindle.browser.pinchtab-native-probe.v2"
+            or receipt.get("status") != "transport_readback_restart_fence_passed"
             or receipt.get("source_head") != head
             or receipt.get("pinchtab_sha256") != PINCHTAB_SHA
             or receipt.get("chromium_sha256") != CHROMIUM_SHA
@@ -115,12 +116,20 @@ def run(pinchtab: Path, certutil: Path, evidence_root: Path, head: str) -> dict:
             or receipt.get("action_count") != 1
             or receipt.get("after_url") != receipt.get("origin", "") + "/confirmation"
             or receipt.get("server_exit") != 0
+            or receipt.get("restarted_server_exit") != 0
+            or receipt.get("stale_input_denied") is not True
+            or receipt.get("stale_wire_requests") != 0
+            or not isinstance(receipt.get("first_process_generation"), str)
+            or not isinstance(receipt.get("restarted_process_generation"), str)
+            or receipt["first_process_generation"] == receipt["restarted_process_generation"]
             or receipt.get("site_thread_stopped") is not True
-            or not (run_dir / "pinchtab-server.log").is_file()):
+            or not (run_dir / "pinchtab-server.log").is_file()
+            or not (run_dir / "pinchtab-restart-server.log").is_file()
+            or not (run_dir / "synthetic-lease/leases.sqlite").is_file()):
         raise RuntimeError(f"native receipt disagrees; evidence retained at {run_dir}")
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
         raise RuntimeError(f"source changed during native probe; evidence retained at {run_dir}")
-    return {"status": "transport_and_fixture_readback_passed",
+    return {"status": "transport_readback_restart_fence_passed",
             "source_head": head, "receipt": str(receipt_path),
             "receipt_sha256": digest(receipt_path), "evidence": str(run_dir)}
 

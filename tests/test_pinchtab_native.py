@@ -25,6 +25,8 @@ class Fixture(BaseHTTPRequestHandler):
     action_probe = None
     stale_tab_reads_after_action = 0
     stale_tab_reads_remaining = 0
+    snapshot_failures_after_action = 0
+    snapshot_failures_remaining = 0
     prior_url = "https://example.test/site"
     action_status = 200
     action_result: object = {"success": True, "result": {}}
@@ -66,6 +68,10 @@ class Fixture(BaseHTTPRequestHandler):
                              "url": "https://example.test/popup"})
             self.send(tabs)
         elif self.path == "/tabs/tab_1/snapshot":
+            if type(self).snapshot_failures_remaining:
+                type(self).snapshot_failures_remaining -= 1
+                self.send({}, 500)
+                return
             self.send(self.snapshot_result)
         elif self.path == "/tabs/tab_1/action":
             if type(self).action_probe is not None:
@@ -75,6 +81,7 @@ class Fixture(BaseHTTPRequestHandler):
                 type(self).url = self.navigation_url
                 type(self).snapshot_result = {**self.snapshot_result, "url": self.navigation_url}
                 type(self).stale_tab_reads_remaining = self.stale_tab_reads_after_action
+                type(self).snapshot_failures_remaining = self.snapshot_failures_after_action
             if self.action_result == {"success": True, "result": {"popupOpened": True}}:
                 type(self).popup_tab = True
             self.send(self.action_result, self.action_status)
@@ -99,6 +106,8 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.action_probe = None
         Fixture.stale_tab_reads_after_action = 0
         Fixture.stale_tab_reads_remaining = 0
+        Fixture.snapshot_failures_after_action = 0
+        Fixture.snapshot_failures_remaining = 0
         Fixture.prior_url = "https://example.test/site"
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
@@ -264,6 +273,36 @@ class PinchTabTransportTests(unittest.TestCase):
         self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
         self.assertEqual(sum(path == "/instances/inst_1/tabs?fresh=1"
                              for _, path, _ in Fixture.calls), 3)
+
+    def test_snapshot_context_loss_after_action_retries_read_only(self):
+        Fixture.navigation_url = "https://example.test/confirmation"
+        Fixture.snapshot_failures_after_action = 1
+        result = self.client.action(kind="click", ref="e5",
+                                    input_scope=lambda: nullcontext(True))
+        self.assertEqual(result.url, Fixture.navigation_url)
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+        self.assertEqual(sum(path == "/tabs/tab_1/snapshot"
+                             for _, path, _ in Fixture.calls), 3)
+
+    def test_persistent_snapshot_context_loss_denies_without_resubmission(self):
+        Fixture.navigation_url = "https://example.test/confirmation"
+        Fixture.snapshot_failures_after_action = 100
+        client = PinchTabNative(
+            host="127.0.0.1", port=self.server.server_port,
+            token="synthetic-token", instance_id="inst_1", profile_id="prof_1",
+            tab_id="tab_1", expected_origin="https://example.test", timeout=0.15,
+        )
+        with self.assertRaises(NativeDenied):
+            client.action(kind="click", ref="e5",
+                          input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
+
+    def test_snapshot_context_loss_before_action_denies_without_post(self):
+        Fixture.snapshot_failures_remaining = 1
+        with self.assertRaises(NativeDenied):
+            self.client.action(kind="click", ref="e5",
+                               input_scope=lambda: nullcontext(True))
+        self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 0)
 
     def test_navigation_that_never_settles_denies_without_resubmission(self):
         Fixture.navigation_url = "https://example.test/confirmation"
