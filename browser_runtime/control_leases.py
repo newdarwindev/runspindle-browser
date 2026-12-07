@@ -435,7 +435,7 @@ class LeaseStore:
             raise ValueError
 
     @contextmanager
-    def native_input_scope(self, ticket: object) -> Iterator[bool]:
+    def native_input_scope(self, ticket: object, *, expected_target: Target) -> Iterator[bool]:
         """Hold the durable writer and authenticated input grant over native IO.
 
         The native transport cannot release this scope until its action and
@@ -446,6 +446,8 @@ class LeaseStore:
             self._db.execute("BEGIN IMMEDIATE")
             grant = guard.admit(ticket)
             if type(grant) is not Input:
+                raise ValueError
+            if type(expected_target) is not Target or grant.effect.target != expected_target:
                 raise ValueError
             self._check(guard, grant)
             self._input(grant)

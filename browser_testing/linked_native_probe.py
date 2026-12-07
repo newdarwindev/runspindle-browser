@@ -252,6 +252,9 @@ def main():
                             origin=origin),
             native_session=generation, frame=tab_id, frame_origin=origin,
         )
+        def native_input_target(epoch=1):
+            return replace(native_target, binding=replace(
+                native_target.binding, epoch=epoch, operation='command'))
         fixture.observed = native_target
         fixture.grant = Transfer(native_target, 'initialize', None, AGENT, 0, 20.0)
         store = fixture.store()
@@ -308,7 +311,7 @@ def main():
             calls.append((args[0], args[1]))
             return original_json(*args, **kwargs)
         client._json = count_wire
-        with store.native_input_scope('admitted') as admitted:
+        with store.native_input_scope('admitted', expected_target=native_input_target()) as admitted:
             after = client.action(kind='click', ref=ref,
                                   input_scope=lambda: contextlib.nullcontext(admitted))
             with opener.open(origin + '/ledger', timeout=3) as response:
@@ -323,7 +326,7 @@ def main():
         before_expired = len(calls)
         try:
             client.action(kind='click', ref=ref,
-                          input_scope=lambda: store.native_input_scope('admitted'))
+                          input_scope=lambda: store.native_input_scope('admitted', expected_target=native_input_target()))
         except Denied:
             expired_denied = True
         else:
@@ -366,7 +369,7 @@ def main():
                     native_target.binding, epoch=epoch, operation='command'))))
             try:
                 client.action(kind='click', ref=ref,
-                              input_scope=lambda: store.native_input_scope('admitted'))
+                              input_scope=lambda: store.native_input_scope('admitted', expected_target=native_input_target(epoch)))
             except Denied:
                 handback_input_denials.append(True)
             else:
@@ -475,7 +478,7 @@ def main():
         before_stale = len(calls)
         try:
             client.action(kind='click', ref=ref,
-                          input_scope=lambda: store.native_input_scope('admitted'))
+                          input_scope=lambda: store.native_input_scope('admitted', expected_target=native_input_target()))
         except Denied:
             stale_denied = True
         else:
