@@ -435,6 +435,36 @@ class LeaseStore:
             raise ValueError
 
     @contextmanager
+    def native_input_scope(self, ticket: object) -> Iterator[bool]:
+        """Hold the durable writer and authenticated input grant over native IO.
+
+        The native transport cannot release this scope until its action and
+        readback finish. A transfer therefore cannot reserve a new epoch while
+        the operation is in flight on this host.
+        """
+        with self._session() as guard:
+            self._db.execute("BEGIN IMMEDIATE")
+            grant = guard.admit(ticket)
+            if type(grant) is not Input:
+                raise ValueError
+            self._check(guard, grant)
+            self._input(grant)
+            yield True
+            self._check(guard, grant)
+            self._input(grant)
+
+    @contextmanager
+    def native_passive_scope(self, ticket: object) -> Iterator[bool]:
+        """Authenticate physical read-only admission without granting input."""
+        with self._session() as guard:
+            grant = guard.admit(ticket)
+            if type(grant) is not PassiveStatus:
+                raise ValueError
+            self._check(guard, grant)
+            yield True
+            self._check(guard, grant)
+
+    @contextmanager
     def _session(self) -> Iterator[Guard]:
         if not self._lock.acquire(blocking=False):
             _fail(False)

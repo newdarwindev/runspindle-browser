@@ -1,0 +1,67 @@
+from __future__ import annotations
+
+import tempfile
+import unittest
+
+from browser_runtime.control_leases import PassiveStatus
+from browser_runtime.effects import Denied
+from tests.test_control_leases import AGENT, HUMAN, ControlFixture, target
+
+
+class NativeControlScopes(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.fixture = ControlFixture(self.tmp.name)
+        self.store = self.fixture.store()
+        self.addCleanup(self.store.close)
+        self.fixture.transition("initialize", None, AGENT, 0)
+        self.assertEqual(self.store.transfer("admitted"), "active")
+
+    def test_input_scope_blocks_transfer_until_effect_drains(self):
+        self.fixture.input(AGENT, 1)
+        with self.store.native_input_scope("admitted") as admitted:
+            self.assertIs(admitted, True)
+            self.fixture.transition("takeover", AGENT, HUMAN, 1)
+            with self.assertRaises(Denied):
+                self.store.transfer("admitted")
+            self.fixture.input(AGENT, 1)
+        self.fixture.transition("takeover", AGENT, HUMAN, 1)
+        self.assertEqual(self.store.transfer("admitted"), "active")
+
+    def test_pending_transfer_blocks_stale_native_input(self):
+        self.fixture.transition("takeover", AGENT, HUMAN, 1)
+        self.fixture.fence_error = True
+        with self.assertRaises(Denied):
+            self.store.transfer("admitted")
+        self.fixture.input(AGENT, 1)
+        with self.assertRaises(Denied):
+            with self.store.native_input_scope("admitted"):
+                pass
+        self.store.close()
+        self.store = self.fixture.store()
+        self.addCleanup(self.store.close)
+        self.fixture.input(AGENT, 1)
+        with self.assertRaises(Denied):
+            with self.store.native_input_scope("admitted"):
+                pass
+
+    def test_expired_native_input_denies_before_transport(self):
+        self.fixture.input(AGENT, 1)
+        self.fixture.now = 20.0
+        with self.assertRaises(Denied):
+            with self.store.native_input_scope("admitted"):
+                pass
+
+    def test_passive_scope_does_not_admit_input_ticket(self):
+        self.fixture.grant = PassiveStatus(target(1, "passive-native"), 20.0)
+        with self.store.native_passive_scope("admitted") as admitted:
+            self.assertIs(admitted, True)
+        self.fixture.input(AGENT, 1)
+        with self.assertRaises(Denied):
+            with self.store.native_passive_scope("admitted"):
+                pass
+
+
+if __name__ == "__main__":
+    unittest.main()
