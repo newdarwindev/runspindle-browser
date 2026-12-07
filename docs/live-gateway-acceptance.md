@@ -52,7 +52,9 @@ action. The source contract was reviewed against upstream PinchTab commit
 `internal/orchestrator/handlers_instances.go` and
 `docs/guides/multi-instance.md`. The adapter checks the resolved-tab snapshot
 header, binds the trusted page origin, rejects popup switches, and retries
-only a transient read-only navigation mismatch under the input scope.
+only transient read-only navigation observations under the input scope,
+including PinchTab's short-lived snapshot HTTP 500 after CDP context loss.
+It never retries the action POST.
 
 One local native transport probe uses PinchTab built from that source commit
 with Go 1.26.11 (binary SHA-256
@@ -71,14 +73,19 @@ python3 -B tools/run_isolated_pinchtab_native.py \
   --expected-head "$(git rev-parse HEAD)"
 ```
 
-This probe uses a synthetic input scope to isolate native transport and
-independent site readback. The durable lease is tested separately against a
-local HTTP fixture; the live entrypoint does not yet compose all components.
+The probe holds a synthetic durable `LeaseStore.native_input_scope` across
+the real action and independent fixture-ledger readback. It then stops the
+PinchTab server, restarts it, reopens the same SQLite lease, and observes a
+different process generation. The old input ticket is denied before any
+PinchTab HTTP request. Both server logs, the lease database, and the receipt
+are retained. The authority remains a test fixture: it supplies process-backed
+observations but is not the production authenticated host authority.
+The live entrypoint does not yet compose all components.
 The trusted composition root must still bind the Target origin, native
 instance lifecycle and authenticated lease guard. A returned PinchTab
 snapshot hash alone is not a target-site effect proof. A native transport
-receipt does not qualify KasmVNC, passive rights, timeout/restart handback,
-CI admission or production authority.
+receipt does not qualify production timeout/handback, CI admission or
+production authority.
 
 `browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
 VNC-auth client for KasmVNC's optional traditional loopback port. It requires

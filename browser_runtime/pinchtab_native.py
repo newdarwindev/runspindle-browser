@@ -99,7 +99,15 @@ class PinchTabNative:
             )
             response = connection.getresponse()
             raw = response.read(_MAX_BODY + 1)
-            if response.status != 200 or len(raw) > _MAX_BODY:
+            if len(raw) > _MAX_BODY:
+                raise NativeDenied("native response denied")
+            if (method == "GET" and route == f"/tabs/{self.tab_id}/snapshot"
+                    and response.status == 500):
+                # During an action-triggered navigation, PinchTab can report
+                # a transient CDP context loss for this read-only snapshot.
+                # action() retries only its post-action readback, never POST.
+                raise _TransientNavigation("native snapshot denied")
+            if response.status != 200:
                 raise NativeDenied("native response denied")
             resolved_tab = response.getheader("X-PinchTab-Tab-Id")
             if expected_tab is not None and (
