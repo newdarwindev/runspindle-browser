@@ -15,7 +15,7 @@
   "files": {
     "hygiene.json": {
       "classification": "mandatory_check_inventory",
-      "sha256": "8311a93317e273135611178085e4ec2f7eba3725085b924052231d45ba12d69e"
+      "sha256": "ab08c29095d0a87f3e5ce386770c1a08c098e2819c9dd6a13a6dbbfc463df61f"
     },
     "validation-partitions.json": {
       "classification": "mandatory_partition_inventory",

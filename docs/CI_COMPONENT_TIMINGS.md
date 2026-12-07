@@ -25,3 +25,24 @@ and ABI, OS and architecture, and dependency lock digest. Revalidate actual
 artifact digests, treat missing or untrusted data as a miss, and run the full
 checks from the current source in either case. This change introduces no shared
 write path and makes no runtime savings claim.
+
+## Two-worker suite candidate
+
+[Exact-main component job 146073838489](https://github.com/newdarwindev/runspindle-browser/actions/runs/47646914575/job/146073838489)
+recorded 193.325 s wall and 36.493 s child CPU for the Python tests; the four
+other component checks took under 0.18 s combined. On a separate local macOS
+CPython 3.14.10 sample, serial discovery with duration reporting ran 671 tests
+(10 skipped) in 56.114 s. The same suite with two isolated module workers ran
+671 tests (10 skipped) in 31.085 s. The slow cases exercised real fresh-process
+filesystem faults and lock contention; they were not removed, shortened, or
+cached. These are local wall times, not a predicted or verified Strix gain.
+
+The runner derives the complete expected inventory using standard unittest
+discovery, then checks that each module completed exactly its expected count.
+A failed module, skipped module, missing/duplicate inventory, or timeout still
+fails the suite. The global check timeout, partition coverage, check ID, and
+required gate stay the same. The runner implementation follows the bounded
+parallel test runner already in use in Runspindle Refinery (d3799c2). Validate
+on the same sealed Strix image before claiming a CI improvement; compare test
+and skip counts, job wall time, guest limits and teardown. Do not compare the
+macOS samples to the Strix job as a before/after pair.

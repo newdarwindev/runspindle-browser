@@ -518,7 +518,10 @@ def run_entry(root: Path, entry: dict[str, Any]) -> dict[str, Any]:
             receipt["reported_diagnostic"] = reported_failure(output)
         if entry["id"] == "static-quality" and code is not None and code != 0:
             receipt.update(quality_tool_failure(output))
-        if "unittest" in entry["command"]:
+        bounded_browser_suite = entry["id"] == "python-tests" and entry["command"][
+            1:
+        ] == ["tools/parallel_unittest.py", "--workers", "2"]
+        if "unittest" in entry["command"] or bounded_browser_suite:
             if receipt["status"] == "failed":
                 cases = [
                     f"{match[2]}.{match[1]}" for match in UNITTEST_CASE.finditer(output)
@@ -528,7 +531,11 @@ def run_entry(root: Path, entry: dict[str, Any]) -> dict[str, Any]:
                     receipt["reported_unittest_cases"] = observed
             counts = re.findall(r"(?m)^Ran (\d+) tests? in [0-9.]+s$", output)
             summaries = re.findall(r"(?m)^(?:OK|FAILED)(?: \(([^\n]*)\))?$", output)
-            if counts and summaries:
+            if (
+                counts
+                and summaries
+                and (not bounded_browser_suite or receipt["status"] == "passed")
+            ):
                 receipt["tests_run"] = int(counts[-1])
                 skipped = re.search(r"(?:^|, )skipped=(\d+)(?:,|$)", summaries[-1])
                 receipt["tests_skipped"] = int(skipped.group(1)) if skipped else 0
