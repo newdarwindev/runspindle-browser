@@ -1,8 +1,11 @@
 """Minimal RFB client for KasmVNC's traditional loopback VNC mode.
 
-The trusted gateway supplies a read-only VNC password and a passive admission
-scope. This adapter never sends keyboard, pointer, clipboard, or resize data.
-Server-side rights and live absence of input still require conformance proof.
+The trusted gateway supplies a dedicated KasmVNC endpoint whose RFB input is
+disabled at the server, a VNC password, and a passive admission scope. This
+adapter never sends keyboard, pointer, clipboard, or resize data. A VNC
+"view-only" password alone is insufficient on pinned KasmVNC 1.5.2: its
+security result is not applied to the connection's input rights. The trusted
+launcher must verify the server flags and live absence of input separately.
 """
 
 from __future__ import annotations
@@ -58,13 +61,16 @@ def _vnc_response(challenge: bytes, password: bytes) -> bytes:
 class KasmVNCPassive:
     """Connect to one local read-only RFB endpoint; own and close its socket."""
 
-    def __init__(self, *, port: int, password: bytes, timeout: float = 2.0):
+    def __init__(self, *, port: int, password: bytes,
+                 dedicated_input_disabled_server: bool, timeout: float = 2.0):
         if type(port) is not int or not 1 <= port <= 65535:
             raise PassiveDenied("passive endpoint denied")
         if type(password) is not bytes or not 1 <= len(password) <= 8:
             raise PassiveDenied("passive credential denied")
         if type(timeout) not in (int, float) or not 0 < timeout <= 10:
             raise PassiveDenied("passive timeout denied")
+        if dedicated_input_disabled_server is not True:
+            raise PassiveDenied("passive server policy denied")
         self._port, self._password, self._timeout = port, password, float(timeout)
         self._stream: socket.socket | None = None
 

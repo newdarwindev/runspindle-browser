@@ -82,26 +82,51 @@ CI admission or production authority.
 
 `browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
 VNC-auth client for KasmVNC's optional traditional loopback port. It requires
-an injected authenticated passive scope, rejects no-auth negotiation, and can
-read one bounded raw framebuffer update. The scope covers authentication,
-frame read and socket closure. It sends shared viewer initialization and
-frame requests, never keyboard, pointer, clipboard or resize messages. The
-upstream KasmVNC checkout at `5b6da414e393e66a02233c18922195f183d36568`
-has distinct server-side read-only password rights (`AccessView` only in
-`common/rfb/SSecurityVncAuth.cxx`) and documents `-noWebsocket` in
-`unix/xserver/hw/vnc/Xvnc.man`. Synthetic RFB protocol tests cover the native
-wire handshake, raw frame and no-input behavior of this adapter. They do not
-establish that a supplied password has read-only server rights or that a frame
-proves a site effect.
+an injected authenticated passive scope and an explicit attestation that the
+dedicated server has all RFB input disabled. It rejects no-auth negotiation and
+can read one bounded raw framebuffer update. The scope covers authentication,
+frame read and socket closure. The adapter sends shared viewer initialization
+and frame requests, never keyboard, pointer, clipboard or resize messages.
+Synthetic RFB protocol tests cover that wire behavior.
+
+The pinned upstream KasmVNC 1.5.2 release `b3ab9ac88e5283e986c65236cf0ed7462ec1505e`
+exposed a server-side rights hazard in native conformance: `SSecurityVncAuth.cxx`
+assigns `AccessView` for the second password, but `SConnection.cxx` comments out
+the call applying those rights. With `-disableBasicAuth`, a client using that
+password moved the X pointer. The dedicated server must instead be launched
+with `-noWebsocket -disableBasicAuth -localhost -AcceptPointerEvents=0
+-AcceptKeyEvents=0 -AcceptCutText=0 -AcceptSetDesktopSize=0` and only the
+traditional loopback RFB port. A native probe confirmed a frame could be read
+while neither VNC password could move the X pointer under these flags; the
+same pinned executable accepted a pointer event without the flags. The
+trusted launcher must verify the exact process flags, independent input
+readback, and teardown. The constructor's attestation alone is not proof of
+server configuration or of a site effect.
+
+The versioned loopback probe can be run from a clean exact Browser head with:
+
+```sh
+python3 -B tools/run_isolated_kasmvnc_native.py \
+  --package /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/kasmvncserver_kali_kali-rolling_1.5.2_amd64.deb \
+  --xkasmvnc /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/extracted/usr/bin/Xkasmvnc \
+  --evidence-root /srv/builds/runspindle-quality/native-browser-20261207/evidence \
+  --expected-head "$(git rev-parse HEAD)"
+```
+
+It pins the release package SHA-256 `f57bba80fe7f0ca95e598c395a6a5292d16e04be1e09949410415492ead62fba`
+and extracted executable SHA-256 `7d93f67719dfc74c50627730ccc5c1cd4d13bf562532e2d470c3d7ef0e358e44`.
+The observer counts zero X mouse events from both VNC passwords under the
+disabled-input flags and a positive X event from a local X client. Each run
+retains its receipt, server log, event log, and wrapper log on `/srv/builds`.
 
 The durable `LeaseStore.native_input_scope` and `native_passive_scope` bind
 these transports to exact authenticated tickets on this host. Synthetic tests
 confirm pending transfers, expiry and a store restart deny old native input;
 an in-flight input scope blocks a concurrent transfer. The live gateway still
-needs a pinned KasmVNC executable, server-side passive-rights verification,
+needs a versioned native probe for pinned KasmVNC, exact server flag readback,
 active viewer input closure on handback, timeout/restart fencing across the
-actual processes, and independent browser input-counter readback. No KasmVNC
-acceptance is claimed.
+actual processes, and independent browser input-counter readback. No full
+KasmVNC acceptance is claimed.
 
 This separately runnable entrypoint does not change the Actions gate,
 approve public workloads, or grant production authority.
