@@ -149,6 +149,41 @@ def main() -> None:
             ["/usr/bin/xsetroot", "-solid", "#ff0000"],
             env=env, check=True, timeout=5,
         )
+        unsafe_log = (base / "xkasmvnc-missing-pointer-disable.log").open("xb")
+        unsafe = subprocess.Popen(
+            ["/test-deps/Xkasmvnc", ":198", "-geometry", "64x64", "-depth", "24",
+             "-rfbport", "5998", "-PasswordFile", str(password_file),
+             "-SecurityTypes", "VncAuth", "-PublicIP", "127.0.0.1",
+             "-ac", "-extension", "GLX", "-nolisten", "tcp",
+             *(flag for flag in SAFE_FLAGS if flag != "-AcceptPointerEvents=0")],
+            stdin=subprocess.DEVNULL, stdout=unsafe_log, stderr=subprocess.STDOUT,
+            start_new_session=True,
+        )
+        try:
+            unsafe_env = {**os.environ, "DISPLAY": ":198"}
+            for _ in range(100):
+                if unsafe.poll() is not None:
+                    raise RuntimeError("unsafe control server exited before X ready")
+                ready = subprocess.run(
+                    ["/usr/bin/xdpyinfo"], env=unsafe_env, stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL, timeout=2,
+                )
+                if ready.returncode == 0:
+                    break
+                time.sleep(0.1)
+            else:
+                raise RuntimeError("unsafe control server never became ready")
+            try:
+                KasmServerBinding.attest(pid=unsafe.pid, port=5998, executable_sha256=KASM_SHA)
+            except PassiveDenied:
+                unsafe_binding_denied = True
+            else:
+                raise RuntimeError("server missing pointer disable was accepted")
+        finally:
+            unsafe_exit = stop_group(unsafe)
+            unsafe_log.close()
+        if unsafe_exit != 0:
+            raise RuntimeError("unsafe control server teardown failed")
         binding = KasmServerBinding.attest(
             pid=server.pid, port=PORT, executable_sha256=KASM_SHA,
         )
@@ -216,6 +251,8 @@ def main() -> None:
             "server_pid": server.pid,
             "server_starttime": binding.starttime,
             "server_listener_inode": binding.listener_inode,
+            "unsafe_server_binding_denied": unsafe_binding_denied,
+            "unsafe_server_exit": unsafe_exit,
         }
         if (before != [1, 1] or after_view != before or after_full != before
                 or passive_events != 0 or positive_events <= 0
