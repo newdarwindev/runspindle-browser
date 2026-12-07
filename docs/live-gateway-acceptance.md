@@ -1,0 +1,43 @@
+# Live synthetic Browser acceptance (#93)
+
+Run the implemented account/readback slice against a real, pre-provisioned
+OpenBao executable and Chromium in a disposable, unprivileged network
+namespace with loopback only. The test site and identities are synthetic:
+
+```sh
+python3 -B tools/live_gateway_acceptance.py --bao /path/to/verified/bao \
+  --certutil /path/to/verified/certutil
+```
+
+Dependency hashes are checked before any runtime launch; the isolated
+launcher rechecks pins and verifies the normal and optimized Python receipts.
+It does not install packages or use live accounts. See
+[account E2E](account-e2e.md) for the pinned versions, TLS, run ownership,
+credential-store and fixture lifecycle. The qualified account tests cover
+register, login, consented saving, a new browser context and exact action
+readback from a separate client against the fixture site. Failure and no
+consent must leave the fixture vault unwritten. The JSON report distinguishes
+missing or mismatched dependencies, failed execution, and actual passing
+readback, without exporting credentials or input.
+
+The top-level check exits 78 even if the account slice passes. This is
+intentional: the account slice uses Chromium DevTools, not PinchTab, and
+does not exercise KasmVNC. No loopback full-gateway coverage is claimed.
+The existing synthetic control tests do not speak to a real viewer:
+
+```sh
+python3 -m unittest discover -s tests -p test_passive_control_status.py
+python3 -m unittest discover -s tests -p test_control_reconciliation.py
+```
+
+The full lane needs reviewed upstream pins and real native adapters. Its
+next assertions are: a captured browser observation matches the active
+account and origin; the independent fixture ledger confirms the exact
+submission; the passive viewer cannot affect a browser-observed input
+counter; after timeout and a gateway restart, old commands remain fenced
+until an authenticated current-epoch handback; and all owned listeners and
+guest resources are gone. A process health check or a synthetic lease test
+cannot satisfy those assertions.
+
+This separately runnable entrypoint does not change the Actions gate,
+approve public workloads, or grant production authority.
