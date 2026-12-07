@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from browser_testing.account_e2e import BAO_SHA256, CHROMIUM_PINS  # noqa: E402
 from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
-from tools.run_isolated_account_e2e import BWRAP_SHA256, CERTUTIL_SHA256, run  # noqa: E402
+from tools.run_isolated_account_e2e import BWRAP_SHA256, CERTUTIL_PINS, run  # noqa: E402
 
 
 def identity(path: Path | None, digests: set[str]) -> str:
@@ -53,7 +53,7 @@ def run_lane(
     dependencies = {
         "OpenBao": identity(bao, {BAO_SHA256}),
         "Chromium": identity(chromium, set(CHROMIUM_PINS)),
-        "certutil": identity(certutil, {CERTUTIL_SHA256}),
+        "certutil": identity(certutil, CERTUTIL_PINS),
         "bubblewrap": identity(Path("/usr/bin/bwrap"), {BWRAP_SHA256}),
     }
     sublane = "not_run"
