@@ -22,6 +22,7 @@ class Fixture(BaseHTTPRequestHandler):
     popup_tab = False
     resolved_tab: str | None = "tab_1"
     action_resolved_tab: str | None = None
+    action_probe = None
     action_status = 200
     action_result: object = {"success": True, "result": {}}
     snapshot_result: object = {
@@ -60,6 +61,8 @@ class Fixture(BaseHTTPRequestHandler):
         elif self.path == "/tabs/tab_1/snapshot":
             self.send(self.snapshot_result)
         elif self.path == "/tabs/tab_1/action":
+            if type(self).action_probe is not None:
+                type(self).action_probe()
             if self.navigation_url is not None:
                 type(self).url = self.navigation_url
                 type(self).snapshot_result = {**self.snapshot_result, "url": self.navigation_url}
@@ -84,6 +87,7 @@ class PinchTabTransportTests(unittest.TestCase):
         Fixture.popup_tab = False
         Fixture.resolved_tab = "tab_1"
         Fixture.action_resolved_tab = None
+        Fixture.action_probe = None
         Fixture.action_status = 200
         Fixture.action_result = {"success": True, "result": {}}
         Fixture.snapshot_result = {
@@ -274,6 +278,42 @@ class PinchTabTransportTests(unittest.TestCase):
                         input_scope=lambda: store.native_input_scope("admitted"),
                     )
                 self.assertEqual(Fixture.calls, [])
+            finally:
+                store.close()
+
+    def test_inflight_http_click_blocks_transfer_until_readback_finishes(self):
+        with tempfile.TemporaryDirectory() as root:
+            authority = ControlFixture(root)
+            store = authority.store()
+            try:
+                authority.transition("initialize", None, AGENT, 0)
+                self.assertEqual(store.transfer("admitted"), "active")
+                authority.input(AGENT, 1)
+                probe_results = []
+
+                def probe():
+                    authority.transition("takeover", AGENT, HUMAN, 1)
+                    try:
+                        try:
+                            store.transfer("admitted")
+                        except Denied:
+                            probe_results.append("blocked")
+                        else:
+                            probe_results.append("transferred_during_input")
+                    finally:
+                        # Restore the admitted ticket for the input scope's
+                        # post-action check before the HTTP response is sent.
+                        authority.input(AGENT, 1)
+
+                Fixture.action_probe = probe
+                self.client.action(
+                    kind="click", ref="e5",
+                    input_scope=lambda: store.native_input_scope("admitted"),
+                )
+                self.assertEqual(probe_results, ["blocked"])
+                authority.transition("takeover", AGENT, HUMAN, 1)
+                self.assertEqual(store.transfer("admitted"), "active")
+                self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
             finally:
                 store.close()
 
