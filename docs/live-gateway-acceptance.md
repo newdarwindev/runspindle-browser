@@ -20,9 +20,27 @@ consent must leave the fixture vault unwritten. The JSON report distinguishes
 missing or mismatched dependencies, failed execution, and actual passing
 readback, without exporting credentials or input.
 
-The top-level check exits 78 even if the account slice passes. This is
-intentional: the account slice uses Chromium DevTools, not PinchTab, and
-does not exercise KasmVNC. No loopback full-gateway coverage is claimed.
+The top-level check can now run the pinned PinchTab and KasmVNC probes after
+the OpenBao account slice. Supply all four native arguments from a clean,
+reviewed Browser checkout:
+
+```sh
+python3 -B tools/live_gateway_acceptance.py \
+  --bao /path/to/verified/bao \
+  --certutil /srv/builds/runspindle-quality/native-browser-20261207/nss-tools/usr/bin/certutil \
+  --pinchtab /srv/builds/runspindle-quality/native-browser-20261207/pinchtab-a62662027f23 \
+  --kasm-package /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/kasmvncserver_kali_kali-rolling_1.5.2_amd64.deb \
+  --xkasmvnc /srv/builds/runspindle-quality/native-browser-20261207/kasmvnc-1.5.2/extracted/usr/bin/Xkasmvnc \
+  --evidence-root /srv/builds/runspindle-quality/native-browser-20261207/evidence
+```
+
+The report carries each passing sublane's exact receipt path and digest and
+the common clean source head. The three sublanes use separate isolated
+network namespaces and synthetic authorities; the account slice uses
+Chromium DevTools, not PinchTab. The command still exits 78 after all three
+pass because a shared authenticated gateway, integrated timeout/handback,
+and production admission have not been qualified. Partial native arguments
+fail closed in the report. No loopback full-gateway coverage is claimed.
 The existing synthetic control tests do not speak to a real viewer:
 
 ```sh
