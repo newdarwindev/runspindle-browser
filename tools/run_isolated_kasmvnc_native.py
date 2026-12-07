@@ -116,12 +116,15 @@ def run(package: Path, executable: Path, evidence_root: Path, head: str) -> dict
             or receipt.get("after_local_control") != [40, 40]
             or receipt.get("server_exit") != 0
             or receipt.get("stopped_server_binding_denied") is not True
+            or receipt.get("unsafe_server_binding_denied") is not True
+            or receipt.get("unsafe_server_exit") != 0
             or not isinstance(receipt.get("server_starttime"), str)
             or not receipt["server_starttime"].isdigit()
             or not isinstance(receipt.get("server_listener_inode"), str)
             or not receipt["server_listener_inode"].isdigit()
             or receipt.get("event_observer_stopped") is not True
             or not (run_dir / "xkasmvnc.log").is_file()
+            or not (run_dir / "xkasmvnc-missing-pointer-disable.log").is_file()
             or not (run_dir / "xev.log").is_file()):
         raise RuntimeError(f"native receipt disagrees; evidence retained at {run_dir}")
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
