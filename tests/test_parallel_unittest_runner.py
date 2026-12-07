@@ -9,6 +9,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from tools import hygiene
+
 ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -76,6 +78,61 @@ class ParallelUnittestRunnerTests(unittest.TestCase):
         self.assertIn("FAILED_MODULE=test_bad", failed.stderr)
         self.assertIn("FAILED: 1/2 discovered tests completed", failed.stderr)
         self.assertNotIn("Ran ", failed.stdout)
+
+    def test_hygiene_receipt_retains_both_failures_without_traceback(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "tools").mkdir()
+            (root / "tests").mkdir()
+            runner = "tools/parallel_unittest.py"
+            shutil.copyfile(ROOT / runner, root / runner)
+            (root / "tests" / "test_sample.py").write_text(
+                "import unittest\n"
+                "class Sample(unittest.TestCase):\n"
+                "    def test_a(self): self.fail('SMALL_TRACEBACK_CANARY')\n"
+                "    def test_z(self): self.fail('LARGE_TRACEBACK_CANARY' * 3000)\n"
+            )
+            for command in (
+                ["init", "-q"],
+                ["add", "tests"],
+                [
+                    "-c",
+                    "user.name=Fixture",
+                    "-c",
+                    "user.email=fixture@example.invalid",
+                    "commit",
+                    "-qm",
+                    "fixture",
+                ],
+            ):
+                subprocess.run(
+                    ["git", *command], cwd=root, check=True, capture_output=True
+                )
+            entry = {
+                "id": "python-tests",
+                "command": ["python3", runner, "--workers", "2"],
+                "timeout_seconds": 15,
+            }
+            receipt = hygiene.run_entry(root, entry)
+            self.assertEqual(receipt["status"], "failed")
+            self.assertEqual(receipt["exit_code"], 1)
+            self.assertEqual(
+                receipt["reported_unittest_cases"],
+                ["test_sample.Sample.test_a", "test_sample.Sample.test_z"],
+            )
+            self.assertEqual(receipt["test_summary"], "unavailable")
+            self.assertNotIn("TRACEBACK_CANARY", str(receipt))
+
+    def test_failure_header_count_is_bounded(self) -> None:
+        source = "import unittest\nclass Many(unittest.TestCase):\n" + "".join(
+            f"    def test_{index:02d}(self): self.fail('RAW_TRACEBACK_CANARY')\n"
+            for index in range(15)
+        )
+        result = self.run_fixture({"many": source}, 2)
+        self.assertEqual(result.returncode, 1)
+        self.assertEqual(result.stderr.count("FAIL: "), 12)
+        self.assertIn("additional unittest failure identifiers omitted", result.stderr)
+        self.assertNotIn("RAW_TRACEBACK_CANARY", result.stderr)
 
     def test_worker_limit_is_enforced(self) -> None:
         result = self.run_fixture({}, 3)
