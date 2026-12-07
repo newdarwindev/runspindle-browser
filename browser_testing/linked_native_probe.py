@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import sqlite3
 import ssl
 import subprocess
 import sys
@@ -24,10 +25,10 @@ import urllib.request
 sys.path.insert(0, '/source')
 from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive
 from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative, PinchTabServerBinding
-from browser_runtime.control_leases import Transfer
+from browser_runtime.control_leases import PassiveStatus, Transfer
 from browser_runtime.effects import Denied
 from browser_testing.kasmvnc_native_probe import input_attempt, pointer_position, event_count
-from tests.test_control_leases import AGENT, ControlFixture
+from tests.test_control_leases import AGENT, HUMAN, ControlFixture
 from tests.test_guarded_effects import TARGET
 
 BASE = Path('/evidence')
@@ -317,7 +318,8 @@ def main():
         while after_frame.sha256 == pre_action.sha256 and time.monotonic() < end:
             time.sleep(0.1)
             after_frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
-        fixture.now = 20.0
+        fixture.grant = replace(fixture.grant, effect=replace(
+            fixture.grant.effect, deadline=fixture.now - 1.0))
         before_expired = len(calls)
         try:
             client.action(kind='click', ref=ref,
@@ -326,8 +328,61 @@ def main():
             expired_denied = True
         else:
             expired_denied = False
+        # An uncertain handback must burn its epoch before any new native input.
+        # The fixture fence is synthetic: the native checks below independently
+        # verify that passive VNC traffic still cannot reach the X display.
+        takeover_target = replace(native_target, binding=replace(
+            native_target.binding, epoch=2, operation='transfer-2'))
+        fixture.grant = Transfer(takeover_target, 'takeover', AGENT, HUMAN, 1, 20.0)
+        if store.transfer('admitted') != 'active':
+            raise RuntimeError('synthetic native takeover not active')
+        handback_target = replace(native_target, binding=replace(
+            native_target.binding, epoch=3, operation='transfer-3'))
+        handback = Transfer(handback_target, 'handback', HUMAN, AGENT, 2, 20.0)
+        fixture.grant = handback
+        original_fence = fixture.fence
+        def uncertain_handback(transfer, guard):
+            original_fence(transfer, guard)
+            raise TimeoutError('synthetic viewer closure outcome unknown')
+        fixture.fence = uncertain_handback
+        try:
+            store.transfer('admitted')
+        except Denied:
+            handback_timeout_denied = True
+        else:
+            handback_timeout_denied = False
+        finally:
+            fixture.fence = original_fence
+        store.close()
+        store = fixture.store()
+        fixture.grant = PassiveStatus(handback_target, 20.0)
+        handback_phase = store.status('admitted').phase
+        before_handback_wire = len(calls)
+        handback_input_denials = []
+        for holder, epoch in ((AGENT, 3), (HUMAN, 2)):
+            ticket = fixture.input(holder, epoch)
+            fixture.grant = replace(ticket, effect=replace(
+                ticket.effect, target=replace(native_target, binding=replace(
+                    native_target.binding, epoch=epoch, operation='command'))))
+            try:
+                client.action(kind='click', ref=ref,
+                              input_scope=lambda: store.native_input_scope('admitted'))
+            except Denied:
+                handback_input_denials.append(True)
+            else:
+                handback_input_denials.append(False)
+        handback_pointer_before = pointer_position(env)
+        input_attempt(b'viewpass', 55, 55)
+        input_attempt(b'fullpass', 60, 60)
+        handback_pointer_after = pointer_position(env)
+        if (not handback_timeout_denied or handback_phase != 'pending'
+                or handback_input_denials != [True, True]
+                or len(calls) != before_handback_wire
+                or handback_pointer_after != handback_pointer_before
+                or Site.submissions != 1):
+            raise RuntimeError('uncertain handback admitted native input')
         details = {'status': 'linked_headed_submission_passed',
-                   'schema': 'runspindle.browser.linked-native-probe.v1',
+                   'schema': 'runspindle.browser.linked-native-probe.v2',
                    'source_head': os.environ.get('REVIEWED_HEAD'),
                    'pinchtab_sha256': PINCH_SHA, 'kasmvnc_sha256': KASM_SHA,
                    'chromium_sha256': digest('/usr/lib/chromium/chromium'),
@@ -351,6 +406,11 @@ def main():
                    'observed_window_id': window_id,
                    'expired_input_denied': expired_denied,
                    'expired_wire_requests': len(calls) - before_expired,
+                   'synthetic_handback_timeout_denied': handback_timeout_denied,
+                   'synthetic_handback_phase_after_reopen': handback_phase,
+                   'synthetic_handback_input_denials': handback_input_denials,
+                   'synthetic_handback_wire_requests': len(calls) - before_handback_wire,
+                   'handback_passive_pointer': [handback_pointer_before, handback_pointer_after],
                    'instance_mode': current.get('mode'), 'instance_headless': current.get('headless'),
                    'headed_chromium_count': sum(p['display'] and not p['headless'] for p in chromium),
                    'kasm_starttime': binding.starttime,
@@ -406,6 +466,12 @@ def main():
         fixture.observed = replace(native_target, native_session=second_generation)
         fixture.now = 10.0
         store = fixture.store()
+        with sqlite3.connect(f'file:{lease_dir / "leases.sqlite"}?mode=ro', uri=True) as readback:
+            restarted_handback_phase = readback.execute(
+                'SELECT phase FROM leases WHERE browser=?', ('native-fixture',)
+            ).fetchone()
+        if restarted_handback_phase != ('pending',):
+            raise RuntimeError('uncertain handback changed after restart')
         before_stale = len(calls)
         try:
             client.action(kind='click', ref=ref,
@@ -418,6 +484,7 @@ def main():
             raise RuntimeError('stale input escaped restart fence')
         details.update({'initial_pinchtab_exit': first_exit,
                         'restarted_generation': second_generation,
+                        'synthetic_handback_phase_after_restart': restarted_handback_phase[0],
                         'transport_restart_denied_without_connect': transport_restart_denied,
                         'stale_input_denied': stale_denied,
                         'stale_wire_requests': len(calls) - before_stale})

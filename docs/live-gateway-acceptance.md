@@ -163,7 +163,13 @@ Chromium window and pointer
 position remain unchanged and the site ledger remains zero. A local X positive
 control then moves the pointer, and a new frame is captured just
 before the authorized action. A durable synthetic
-lease denies input after expiry and after a PinchTab server restart. The old
+lease denies input after expiry. The linked probe then performs a synthetic
+agent-to-human takeover and times out a synthetic human-to-agent handback
+after the durable pending epoch is written. Reopening the lease leaves the
+handback pending, denies both old human and new agent native input before
+HTTP, and leaves the fixture ledger unchanged. Both VNC passwords still
+cannot move the X pointer. After a PinchTab server restart the pending
+epoch remains recorded and the stale native input ticket is denied. The old
 transport binding rejects the new listener before an HTTP connection. The
 wrapper verifies the exact clean source head, all executable pins, the versioned
 receipt, server exits, site-thread shutdown and retained logs:
@@ -178,8 +184,9 @@ python3 -B tools/run_isolated_linked_native.py \
   --expected-head "$(git rev-parse HEAD)"
 ```
 
-The linked probe supplies its own synthetic authority and does not authenticate
-a production principal or prove active human viewer input closure and handback.
+The linked probe supplies its own synthetic authority. Its timed-out handback
+proves durable denial in this test, not successful handback. It does not
+authenticate a production principal or prove active human viewer input closure.
 Its frame digest and fixture ledger are two independent observations, but the
 probe does not establish a general production input counter. The live gateway
 still needs a trusted launcher, authenticated authority, exact process/display
