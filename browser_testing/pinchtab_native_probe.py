@@ -18,6 +18,7 @@ import urllib.request
 sys.path.insert(0, '/source')
 from browser_runtime.pinchtab_native import PinchTabNative, _TransientNavigation
 from browser_runtime.control_leases import Transfer
+from browser_runtime.credentials import Observation
 from browser_runtime.effects import Denied
 from tests.test_control_leases import AGENT, ControlFixture
 from tests.test_guarded_effects import TARGET
@@ -176,6 +177,7 @@ try:
     lease_dir=base/'synthetic-lease'
     lease_dir.mkdir()
     fixture=ControlFixture(lease_dir)
+    fixture.observe=lambda:Observation(fixture.observed,fixture.now)
     native_target=replace(
         TARGET,
         binding=replace(TARGET.binding,browser='native-fixture',tab=tab_id,
@@ -221,6 +223,19 @@ try:
             'action_count':len(wire_actions),
             'action_success':wire_actions[0].get('success') if wire_actions else None,
         },sort_keys=True))
+    fixture.now=20.0
+    requests_before_expiry=len(wire_requests)
+    try:
+        client.action(kind='click',ref=ref,
+                      input_scope=lambda:store.native_input_scope('admitted'))
+    except Denied:
+        expired_denied=True
+    else:
+        expired_denied=False
+    expired_wire_requests=len(wire_requests)-requests_before_expiry
+    fixture.now=10.0
+    if not expired_denied or expired_wire_requests != 0 or Site.submissions != 1:
+        raise RuntimeError('expired native input escaped lease fence')
     store.close()
     store=None
     initial_exit=stop_server(server)
@@ -286,6 +301,8 @@ finally:
             'restarted_process_generation':second_generation,
             'stale_input_denied':stale_denied,
             'stale_wire_requests':stale_wire_requests,
+            'expired_input_denied':expired_denied,
+            'expired_wire_requests':expired_wire_requests,
             'scope':'native transport, independent synthetic fixture readback, and process-backed synthetic lease restart fence only',
         }
         (base/'receipt.json').write_text(json.dumps(receipt,sort_keys=True,indent=2)+'\n')

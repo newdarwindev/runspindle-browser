@@ -74,9 +74,10 @@ python3 -B tools/run_isolated_pinchtab_native.py \
 ```
 
 The probe holds a synthetic durable `LeaseStore.native_input_scope` across
-the real action and independent fixture-ledger readback. It then stops the
-PinchTab server, restarts it, reopens the same SQLite lease, and observes a
-different process generation. The old input ticket is denied before any
+the real action and independent fixture-ledger readback. The same live server
+rejects an expired input ticket before any HTTP request. The probe then stops
+and restarts PinchTab, reopens the same SQLite lease, and observes a different
+process generation. The old input ticket is denied before any
 PinchTab HTTP request. Both server logs, the lease database, and the receipt
 are retained. The authority remains a test fixture: it supplies process-backed
 observations but is not the production authenticated host authority.
