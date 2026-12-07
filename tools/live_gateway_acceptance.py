@@ -147,6 +147,19 @@ def run_lane(
     }, 78
 
 
+def issue93_result(report: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    """Give the requested synthetic lane its own exit without promoting gateway access."""
+    passed = report["issue93_conformance"]["status"] == "passed"
+    return {
+        **report,
+        "schema": "runspindle.browser.issue93-synthetic.v1",
+        "scope": "pinned_loopback_upstreams_synthetic_identities",
+        "status": "passed" if passed else "blocked",
+        "reason": "scoped_synthetic_conformance_passed" if passed else report["reason"],
+        "gateway_status": "blocked",
+    }, 0 if passed else 78
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bao", type=Path)
@@ -156,12 +169,15 @@ def main() -> int:
     parser.add_argument("--kasm-package", type=Path)
     parser.add_argument("--xkasmvnc", type=Path)
     parser.add_argument("--evidence-root", type=Path)
+    parser.add_argument("--issue93-only", action="store_true")
     args = parser.parse_args()
     report, code = run_lane(
         args.bao, args.chromium, args.certutil,
         pinchtab=args.pinchtab, kasm_package=args.kasm_package,
         xkasmvnc=args.xkasmvnc, evidence_root=args.evidence_root,
     )
+    if args.issue93_only:
+        report, code = issue93_result(report)
     print(json.dumps(report, sort_keys=True))
     return code
 

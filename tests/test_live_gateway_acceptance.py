@@ -142,6 +142,23 @@ class LiveGatewayAcceptance(unittest.TestCase):
         self.assertEqual(result["native_gateway"]["KasmVNC"]["status"], "failed")
         self.assertNotIn("SYNTHETIC_PRIVATE_LOG", str(result))
 
+    def test_issue93_exit_is_scoped_to_synthetic_conformance(self):
+        passed = {
+            "reason": "production_authority_and_active_handback_not_qualified",
+            "issue93_conformance": {"status": "passed"},
+            "production_authority": "not_qualified",
+            "ci_admission": "not_qualified",
+        }
+        result, code = lane.issue93_result(passed)
+        self.assertEqual((code, result["status"]), (0, "passed"))
+        self.assertEqual(result["schema"], "runspindle.browser.issue93-synthetic.v1")
+        self.assertEqual(result["gateway_status"], "blocked")
+        self.assertEqual(result["production_authority"], "not_qualified")
+        self.assertEqual(result["ci_admission"], "not_qualified")
+        failed = {**passed, "issue93_conformance": {"status": "not_qualified"}}
+        result, code = lane.issue93_result(failed)
+        self.assertEqual((code, result["status"]), (78, "blocked"))
+
 
 if __name__ == "__main__":
     unittest.main()
