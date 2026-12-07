@@ -89,7 +89,10 @@ class PassiveTransportTests(unittest.TestCase):
         self.server = RFBServer(("127.0.0.1", 0), RFBFixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
-        self.client = KasmVNCPassive(port=self.server.server_address[1], password=b"viewonly")
+        self.client = KasmVNCPassive(
+            port=self.server.server_address[1], password=b"viewonly",
+            dedicated_input_disabled_server=True,
+        )
 
     def tearDown(self):
         self.client.close()
@@ -131,6 +134,14 @@ class PassiveTransportTests(unittest.TestCase):
             self.client.connect(view_scope=lambda: nullcontext(False))
         self.assertEqual(RFBFixture.observed, [])
 
+    def test_server_input_policy_must_be_attested_before_connect(self):
+        with self.assertRaises(PassiveDenied):
+            KasmVNCPassive(
+                port=self.server.server_address[1], password=b"viewonly",
+                dedicated_input_disabled_server=False,
+            )
+        self.assertEqual(RFBFixture.observed, [])
+
     def test_partial_frame_cannot_be_reported_as_display_snapshot(self):
         RFBFixture.frame = True
         RFBFixture.partial_frame = True
@@ -152,7 +163,7 @@ class PassiveTransportTests(unittest.TestCase):
             self.client.snapshot(view_scope=lambda: nullcontext(True))
         self.assertIsNone(self.client._stream)
 
-    def test_read_only_authentication_must_succeed(self):
+    def test_vnc_authentication_must_succeed(self):
         RFBFixture.success = False
         with self.assertRaises(PassiveDenied):
             self.client.connect(view_scope=lambda: nullcontext(True))
