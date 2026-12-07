@@ -108,7 +108,7 @@ def run(
         raise RuntimeError(f"linked probe failed; evidence retained at {run_dir}")
     receipt_path = run_dir / "result.json"
     receipt = json.loads(receipt_path.read_text())
-    if (receipt.get("schema") != "runspindle.browser.linked-native-probe.v1"
+    if (receipt.get("schema") != "runspindle.browser.linked-native-probe.v2"
             or receipt.get("status") != "linked_headed_submission_passed"
             or receipt.get("source_head") != head
             or receipt.get("pinchtab_sha256") != PINCH_SHA
@@ -135,6 +135,12 @@ def run(
             or receipt.get("local_pointer_after") != [40, 40]
             or receipt.get("expired_input_denied") is not True
             or receipt.get("expired_wire_requests") != 0
+            or receipt.get("synthetic_handback_timeout_denied") is not True
+            or receipt.get("synthetic_handback_phase_after_reopen") != "pending"
+            or receipt.get("synthetic_handback_phase_after_restart") != "pending"
+            or receipt.get("synthetic_handback_input_denials") != [True, True]
+            or receipt.get("synthetic_handback_wire_requests") != 0
+            or receipt.get("handback_passive_pointer") != [[40, 40], [40, 40]]
             or receipt.get("transport_restart_denied_without_connect") is not True
             or receipt.get("stale_input_denied") is not True
             or receipt.get("stale_wire_requests") != 0
@@ -154,6 +160,7 @@ def run(
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
         raise RuntimeError(f"source changed during linked probe; evidence retained at {run_dir}")
     return {"status": receipt["status"], "source_head": head,
+            "synthetic_handback": "pending_denial_after_timeout_and_restart",
             "receipt": str(receipt_path), "receipt_sha256": digest(receipt_path),
             "evidence": str(run_dir)}
 

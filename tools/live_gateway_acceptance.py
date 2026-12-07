@@ -114,7 +114,9 @@ def run_lane(
                 raise ValueError("source changed")
             native["source_head"] = head
             native["passive_view_no_input"] = "linked_and_component_probes_passed"
-            native["fenced_handback_after_timeout_and_restart"] = "not_run"
+            if native["linked_headed_session"].get("synthetic_handback") != "pending_denial_after_timeout_and_restart":
+                raise ValueError("synthetic handback receipt incomplete")
+            native["fenced_handback_after_timeout_and_restart"] = "synthetic_pending_denial_passed"
             reason = "production_authority_and_active_handback_not_qualified"
         except Exception:
             # Do not export upstream errors, paths or fixture contents.
