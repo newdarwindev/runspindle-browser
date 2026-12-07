@@ -10,6 +10,8 @@ launcher must verify the server flags and live absence of input separately.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
 import socket
 import struct
 import hashlib
@@ -33,6 +35,75 @@ class Display:
 class Frame:
     display: Display
     sha256: str
+
+
+_REQUIRED_FLAGS = frozenset({
+    "-noWebsocket", "-disableBasicAuth", "-localhost",
+    "-AcceptPointerEvents=0", "-AcceptKeyEvents=0",
+    "-AcceptCutText=0", "-AcceptSetDesktopSize=0",
+})
+
+
+@dataclass(frozen=True)
+class KasmServerBinding:
+    """Identity of one pinned, input-disabled KasmVNC loopback listener."""
+
+    pid: int
+    port: int
+    executable_sha256: str
+    starttime: str
+    listener_inode: str
+
+    @classmethod
+    def attest(cls, *, pid: int, port: int, executable_sha256: str) -> KasmServerBinding:
+        binding = cls(pid, port, executable_sha256, "", "")
+        starttime, inode = binding._inspect()
+        return cls(pid, port, executable_sha256, starttime, inode)
+
+    def _inspect(self) -> tuple[str, str]:
+        try:
+            if type(self.pid) is not int or self.pid < 1 or type(self.port) is not int or not 1 <= self.port <= 65535:
+                raise ValueError
+            if len(self.executable_sha256) != 64 or any(c not in "0123456789abcdef" for c in self.executable_sha256):
+                raise ValueError
+            base = Path(f"/proc/{self.pid}")
+            if os.stat(base / "ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
+                raise ValueError
+            fields = (base / "stat").read_text().rsplit(") ", 1)[1].split()
+            starttime = fields[19]
+            cmd = (base / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            args = [part.decode("utf-8") for part in cmd]
+            if not _REQUIRED_FLAGS.issubset(args):
+                raise ValueError
+            for flag in _REQUIRED_FLAGS:
+                if "=" in flag:
+                    key = flag.split("=", 1)[0]
+                    if any(arg.startswith(key + "=") and arg != flag for arg in args):
+                        raise ValueError
+            if ("-rfbport" not in args or args[args.index("-rfbport") + 1] != str(self.port)
+                    or "-SecurityTypes" not in args
+                    or args[args.index("-SecurityTypes") + 1] != "VncAuth"):
+                raise ValueError
+            with (base / "exe").open("rb") as executable:
+                if hashlib.file_digest(executable, "sha256").hexdigest() != self.executable_sha256:
+                    raise ValueError
+            listeners = set()
+            for line in Path("/proc/self/net/tcp").read_text().splitlines()[1:]:
+                parts = line.split()
+                if (parts[1] == f"0100007F:{self.port:04X}" and parts[3] == "0A"):
+                    listeners.add(parts[9])
+            owned = {os.readlink(fd)[8:-1] for fd in (base / "fd").iterdir()
+                     if os.readlink(fd).startswith("socket:[")}
+            found = listeners & owned
+            if len(found) != 1:
+                raise ValueError
+            return starttime, found.pop()
+        except (OSError, ValueError, IndexError, UnicodeError):
+            raise PassiveDenied("passive server binding denied") from None
+
+    def verify(self) -> None:
+        if self._inspect() != (self.starttime, self.listener_inode):
+            raise PassiveDenied("passive server binding denied")
 
 
 def _read_exact(stream: socket.socket, size: int) -> bytes:
@@ -62,21 +133,23 @@ class KasmVNCPassive:
     """Connect to one local read-only RFB endpoint; own and close its socket."""
 
     def __init__(self, *, port: int, password: bytes,
-                 dedicated_input_disabled_server: bool, timeout: float = 2.0):
+                 server_binding: KasmServerBinding, timeout: float = 2.0):
         if type(port) is not int or not 1 <= port <= 65535:
             raise PassiveDenied("passive endpoint denied")
         if type(password) is not bytes or not 1 <= len(password) <= 8:
             raise PassiveDenied("passive credential denied")
         if type(timeout) not in (int, float) or not 0 < timeout <= 10:
             raise PassiveDenied("passive timeout denied")
-        if dedicated_input_disabled_server is not True:
+        if type(server_binding) is not KasmServerBinding or server_binding.port != port:
             raise PassiveDenied("passive server policy denied")
         self._port, self._password, self._timeout = port, password, float(timeout)
+        self._server_binding = server_binding
         self._stream: socket.socket | None = None
 
     def _connect(self) -> tuple[Display, int]:
         if self._stream is not None:
             raise PassiveDenied("passive session denied")
+        self._server_binding.verify()
         stream = None
         try:
             stream = socket.create_connection(("127.0.0.1", self._port), self._timeout)
@@ -104,6 +177,7 @@ class KasmVNCPassive:
                 raise PassiveDenied("passive display denied")
             name = _read_exact(stream, name_len).decode("utf-8", errors="replace")
             self._stream = stream
+            self._server_binding.verify()
             return Display(width, height, name), bits_per_pixel // 8
         except (OSError, ValueError, ImportError):
             raise PassiveDenied("passive connection denied") from None
@@ -118,6 +192,7 @@ class KasmVNCPassive:
                 raise PassiveDenied("passive admission denied")
             try:
                 display, _ = self._connect()
+                self._server_binding.verify()
                 return display
             finally:
                 self.close()
@@ -171,6 +246,7 @@ class KasmVNCPassive:
                     covered_count += width * height
                 if covered_count != display.width * display.height:
                     raise PassiveDenied("passive frame denied")
+                self._server_binding.verify()
                 return Frame(display, hashlib.sha256(pixels).hexdigest())
             except OSError:
                 raise PassiveDenied("passive frame denied") from None

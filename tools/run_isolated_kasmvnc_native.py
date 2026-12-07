@@ -115,6 +115,11 @@ def run(package: Path, executable: Path, evidence_root: Path, head: str) -> dict
             or receipt.get("after_full") != [1, 1]
             or receipt.get("after_local_control") != [40, 40]
             or receipt.get("server_exit") != 0
+            or receipt.get("stopped_server_binding_denied") is not True
+            or not isinstance(receipt.get("server_starttime"), str)
+            or not receipt["server_starttime"].isdigit()
+            or not isinstance(receipt.get("server_listener_inode"), str)
+            or not receipt["server_listener_inode"].isdigit()
             or receipt.get("event_observer_stopped") is not True
             or not (run_dir / "xkasmvnc.log").is_file()
             or not (run_dir / "xev.log").is_file()):

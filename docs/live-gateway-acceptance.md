@@ -90,8 +90,10 @@ production authority.
 
 `browser_runtime.kasmvnc_native.KasmVNCPassive` implements a minimal RFB 3.8
 VNC-auth client for KasmVNC's optional traditional loopback port. It requires
-an injected authenticated passive scope and an explicit attestation that the
-dedicated server has all RFB input disabled. It rejects no-auth negotiation and
+an injected authenticated passive scope and a `KasmServerBinding` for the
+dedicated server. The binding checks the pinned executable SHA-256, process
+start time, required input-disabled flags, network namespace, and ownership
+of the exact loopback listener before and after each RFB read. It rejects no-auth negotiation and
 can read one bounded raw framebuffer update. The scope covers authentication,
 frame read and socket closure. The adapter sends shared viewer initialization
 and frame requests, never keyboard, pointer, clipboard or resize messages.
@@ -107,9 +109,8 @@ with `-noWebsocket -disableBasicAuth -localhost -AcceptPointerEvents=0
 traditional loopback RFB port. A native probe confirmed a frame could be read
 while neither VNC password could move the X pointer under these flags; the
 same pinned executable accepted a pointer event without the flags. The
-trusted launcher must verify the exact process flags, independent input
-readback, and teardown. The constructor's attestation alone is not proof of
-server configuration or of a site effect.
+trusted launcher must still verify independent input readback and teardown.
+Process binding does not prove a site effect or replace production admission.
 
 The versioned loopback probe can be run from a clean exact Browser head with:
 

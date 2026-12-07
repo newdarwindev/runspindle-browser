@@ -19,7 +19,7 @@ import sys
 import time
 
 sys.path.insert(0, "/source")
-from browser_runtime.kasmvnc_native import KasmVNCPassive, _vnc_response
+from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive, PassiveDenied, _vnc_response
 
 KASM_SHA = "7d93f67719dfc74c50627730ccc5c1cd4d13bf562532e2d470c3d7ef0e358e44"
 PORT = 5997
@@ -149,9 +149,19 @@ def main() -> None:
             ["/usr/bin/xsetroot", "-solid", "#ff0000"],
             env=env, check=True, timeout=5,
         )
+        binding = KasmServerBinding.attest(
+            pid=server.pid, port=PORT, executable_sha256=KASM_SHA,
+        )
+        for bad in (KASM_SHA[:-1] + ("0" if KASM_SHA[-1] != "0" else "1"),):
+            try:
+                KasmServerBinding.attest(pid=server.pid, port=PORT, executable_sha256=bad)
+            except PassiveDenied:
+                pass
+            else:
+                raise RuntimeError("server executable mismatch was accepted")
         viewer = KasmVNCPassive(
             port=PORT, password=b"viewpass", timeout=5,
-            dedicated_input_disabled_server=True,
+            server_binding=binding,
         )
         display = viewer.connect(view_scope=lambda: contextlib.nullcontext(True))
         frame = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
@@ -203,6 +213,9 @@ def main() -> None:
             "passive_key_events": passive_key_events,
             "positive_key_events": positive_key_events,
             "after_local_control": after_local,
+            "server_pid": server.pid,
+            "server_starttime": binding.starttime,
+            "server_listener_inode": binding.listener_inode,
         }
         if (before != [1, 1] or after_view != before or after_full != before
                 or passive_events != 0 or positive_events <= 0
@@ -217,6 +230,13 @@ def main() -> None:
             watcher_log.close()
         server_exit = stop_group(server)
         server_log.close()
+        if qualified:
+            try:
+                binding.verify()
+            except PassiveDenied:
+                details["stopped_server_binding_denied"] = True
+            else:
+                raise RuntimeError("stopped server binding remained valid")
         if qualified and server_exit == 0:
             receipt = {
                 "schema": "runspindle.browser.kasmvnc-native-passive.v1",

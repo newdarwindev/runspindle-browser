@@ -6,8 +6,9 @@ import threading
 import unittest
 import hashlib
 from contextlib import contextmanager, nullcontext
+from unittest.mock import patch
 
-from browser_runtime.kasmvnc_native import KasmVNCPassive, PassiveDenied, _vnc_response
+from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive, PassiveDenied, _vnc_response
 
 
 CHALLENGE = bytes(range(16))
@@ -89,9 +90,12 @@ class PassiveTransportTests(unittest.TestCase):
         self.server = RFBServer(("127.0.0.1", 0), RFBFixture)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
+        self.binding = KasmServerBinding(1, self.server.server_address[1], "0" * 64, "fixture", "fixture")
+        self.verifier = patch.object(KasmServerBinding, "verify")
+        self.verifier.start()
         self.client = KasmVNCPassive(
             port=self.server.server_address[1], password=b"viewonly",
-            dedicated_input_disabled_server=True,
+            server_binding=self.binding,
         )
 
     def tearDown(self):
@@ -99,6 +103,7 @@ class PassiveTransportTests(unittest.TestCase):
         self.server.shutdown()
         self.server.server_close()
         self.thread.join()
+        self.verifier.stop()
 
     def test_vnc_auth_shared_display_and_no_input_bytes(self):
         display = self.client.connect(view_scope=lambda: nullcontext(True))
@@ -138,7 +143,7 @@ class PassiveTransportTests(unittest.TestCase):
         with self.assertRaises(PassiveDenied):
             KasmVNCPassive(
                 port=self.server.server_address[1], password=b"viewonly",
-                dedicated_input_disabled_server=False,
+                server_binding=None,
             )
         self.assertEqual(RFBFixture.observed, [])
 
