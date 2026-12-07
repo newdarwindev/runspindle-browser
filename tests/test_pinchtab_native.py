@@ -10,7 +10,7 @@ from unittest.mock import patch
 
 from browser_runtime.pinchtab_native import NativeDenied, PinchTabNative, PinchTabServerBinding
 from browser_runtime.effects import Denied
-from tests.test_control_leases import AGENT, HUMAN, ControlFixture
+from tests.test_control_leases import AGENT, HUMAN, ControlFixture, target
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -352,7 +352,7 @@ class PinchTabTransportTests(unittest.TestCase):
                 authority.input(AGENT, 1)
                 self.client.action(
                     kind="click", ref="e5",
-                    input_scope=lambda: store.native_input_scope("admitted"),
+                    input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
                 )
                 self.assertEqual(sum(method == "POST" for method, _, _ in Fixture.calls), 1)
 
@@ -367,7 +367,7 @@ class PinchTabTransportTests(unittest.TestCase):
                 with self.assertRaises(Denied):
                     self.client.action(
                         kind="click", ref="e5",
-                        input_scope=lambda: store.native_input_scope("admitted"),
+                        input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
                     )
                 self.assertEqual(Fixture.calls, [])
             finally:
@@ -400,7 +400,7 @@ class PinchTabTransportTests(unittest.TestCase):
                 Fixture.action_probe = probe
                 self.client.action(
                     kind="click", ref="e5",
-                    input_scope=lambda: store.native_input_scope("admitted"),
+                    input_scope=lambda: store.native_input_scope("admitted", expected_target=target(1, "command")),
                 )
                 self.assertEqual(probe_results, ["blocked"])
                 authority.transition("takeover", AGENT, HUMAN, 1)

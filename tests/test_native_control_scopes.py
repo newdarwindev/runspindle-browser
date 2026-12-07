@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import tempfile
 import unittest
+from dataclasses import replace
 
 from browser_runtime.control_leases import PassiveStatus
 from browser_runtime.effects import Denied
@@ -20,7 +21,7 @@ class NativeControlScopes(unittest.TestCase):
 
     def test_input_scope_blocks_transfer_until_effect_drains(self):
         self.fixture.input(AGENT, 1)
-        with self.store.native_input_scope("admitted") as admitted:
+        with self.store.native_input_scope("admitted", expected_target=target(1, "command")) as admitted:
             self.assertIs(admitted, True)
             self.fixture.transition("takeover", AGENT, HUMAN, 1)
             with self.assertRaises(Denied):
@@ -36,22 +37,35 @@ class NativeControlScopes(unittest.TestCase):
             self.store.transfer("admitted")
         self.fixture.input(AGENT, 1)
         with self.assertRaises(Denied):
-            with self.store.native_input_scope("admitted"):
+            with self.store.native_input_scope("admitted", expected_target=target(1, "command")):
                 pass
         self.store.close()
         self.store = self.fixture.store()
         self.addCleanup(self.store.close)
         self.fixture.input(AGENT, 1)
         with self.assertRaises(Denied):
-            with self.store.native_input_scope("admitted"):
+            with self.store.native_input_scope("admitted", expected_target=target(1, "command")):
                 pass
 
     def test_expired_native_input_denies_before_transport(self):
         self.fixture.input(AGENT, 1)
         self.fixture.now = 20.0
         with self.assertRaises(Denied):
-            with self.store.native_input_scope("admitted"):
+            with self.store.native_input_scope("admitted", expected_target=target(1, "command")):
                 pass
+
+    def test_input_ticket_for_another_native_tab_or_generation_is_denied(self):
+        self.fixture.input(AGENT, 1)
+        expected = target(1, "command")
+        for other in (
+            replace(expected, frame="another-tab"),
+            replace(expected, native_session="another-generation"),
+            replace(expected, binding=replace(expected.binding, tab="another-tab")),
+        ):
+            with self.subTest(other=other):
+                with self.assertRaises(Denied):
+                    with self.store.native_input_scope("admitted", expected_target=other):
+                        self.fail("mismatched ticket reached native effect")
 
     def test_passive_scope_does_not_admit_input_ticket(self):
         self.fixture.grant = PassiveStatus(target(1, "passive-native"), 20.0)

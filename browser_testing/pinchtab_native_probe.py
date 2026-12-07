@@ -189,6 +189,9 @@ try:
                         origin=origin),
         native_session=first_generation,frame=tab_id,frame_origin=origin,
     )
+    def native_input_target(epoch=1):
+        return replace(native_target, binding=replace(
+            native_target.binding, epoch=epoch, operation='command'))
     fixture.observed=native_target
     fixture.grant=Transfer(native_target,'initialize',None,AGENT,0,20.0)
     store=fixture.store()
@@ -203,7 +206,7 @@ try:
         urllib.request.HTTPSHandler(context=ssl.create_default_context(cafile=str(cert))))
     # Hold the durable input writer through the native action and independent
     # fixture readback, so transfer cannot interleave before effect closure.
-    with store.native_input_scope('admitted') as admitted:
+    with store.native_input_scope('admitted', expected_target=native_input_target()) as admitted:
         after=client.action(kind='click',ref=ref,
                             input_scope=lambda:contextlib.nullcontext(admitted))
         end=time.monotonic()+3
@@ -232,7 +235,7 @@ try:
     requests_before_expiry=len(wire_requests)
     try:
         client.action(kind='click',ref=ref,
-                      input_scope=lambda:store.native_input_scope('admitted'))
+                      input_scope=lambda:store.native_input_scope('admitted', expected_target=native_input_target()))
     except Denied:
         expired_denied=True
     else:
@@ -278,7 +281,7 @@ try:
     requests_before_stale=len(wire_requests)
     try:
         client.action(kind='click',ref=ref,
-                      input_scope=lambda:store.native_input_scope('admitted'))
+                      input_scope=lambda:store.native_input_scope('admitted', expected_target=native_input_target()))
     except Denied:
         stale_denied=True
     else:
