@@ -551,6 +551,9 @@ def main():
                                             ['/usr/bin/xwininfo', '-root', '-tree'],
                                             env=env, text=True, timeout=3).splitlines()
                                         if line.startswith('     0x')],
+                    'pointer_window': subprocess.check_output(
+                        ['/usr/bin/xdotool', 'getmouselocation', '--shell'],
+                        env=env, text=True, timeout=3).splitlines(),
                     'root_stacking': subprocess.run(
                         ['/usr/bin/xprop', '-root', '_NET_CLIENT_LIST_STACKING'],
                         env=env, capture_output=True, text=True, timeout=3,
