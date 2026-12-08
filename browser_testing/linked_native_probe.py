@@ -60,11 +60,25 @@ class Site(http.server.BaseHTTPRequestHandler):
             self.respond(200, b'''<html><body style="background:#f00">
 <form action="/submit" method="post"><button type="submit">Submit fixture</button></form>
 <script>
-for (const type of ['pointerdown', 'keydown']) {
-  document.addEventListener(type, () => fetch('/control-event', {
+let inputPhase = 'passive';
+let receiptQueue = Promise.resolve();
+function recordReceipt(receipt) {
+  receiptQueue = receiptQueue.then(() => fetch('/control-event', {
     method: 'POST', headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({type})
-  }));
+    body: JSON.stringify(receipt)
+  })).then(response => {
+    if (!response.ok) throw new Error('receipt rejected');
+  });
+}
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, event => {
+    if (type === 'keydown' && ['F5', 'F6', 'F7'].includes(event.code)) {
+      inputPhase = ({F5: 'positive-control', F6: 'passive', F7: 'post-passive'})[event.code];
+      recordReceipt({type: 'barrier', phase: inputPhase});
+      return;
+    }
+    recordReceipt({type, phase: inputPhase});
+  });
 }
 </script></body></html>''')
         elif self.path == '/confirmation':
@@ -84,12 +98,16 @@ for (const type of ['pointerdown', 'keydown']) {
                 if not 0 < length <= 512:
                     raise ValueError
                 event = json.loads(self.rfile.read(length))
-                if type(event) is not dict or event.get('type') not in ('pointerdown', 'keydown'):
+                if (type(event) is not dict
+                        or event.get('type') not in ('pointerdown', 'keydown', 'barrier')
+                        or event.get('phase') not in ('positive-control', 'passive', 'post-passive')
+                        or (event['type'] == 'barrier'
+                            and event.get('phase') not in ('positive-control', 'passive', 'post-passive'))):
                     raise ValueError
             except (ValueError, json.JSONDecodeError):
                 self.respond(400)
                 return
-            type(self).control_events.append(event['type'])
+            type(self).control_events.append(event)
             self.respond(204)
         else:
             self.respond(404)
@@ -164,6 +182,27 @@ def port_accepting(port):
 def positive_controls_pass(events, key_events):
     return (type(events) is int and events >= 1
             and type(key_events) is int and key_events >= 1)
+
+def summarize_control_receipts(events):
+    positive_pointer = sum(
+        event.get('type') == 'pointerdown' and event.get('phase') == 'positive-control'
+        for event in events if isinstance(event, dict)
+    )
+    positive_keys = sum(
+        event.get('type') == 'keydown' and event.get('phase') == 'positive-control'
+        for event in events if isinstance(event, dict)
+    )
+    passive_events = sum(
+        event.get('phase') in ('passive', 'post-passive')
+        and event.get('type') in ('pointerdown', 'keydown')
+        for event in events if isinstance(event, dict)
+    )
+    barrier = any(event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
+                  for event in events if isinstance(event, dict))
+    return positive_pointer, positive_keys, passive_events, barrier
+
+def passive_pointer_unchanged(before, after, expected):
+    return before == expected and after == expected
 
 def api(route, method='GET', body=None):
     request = urllib.request.Request(
@@ -373,7 +412,15 @@ def main():
             env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
             stderr=subprocess.STDOUT, start_new_session=True)
         time.sleep(0.2)
+        subprocess.run(['/usr/bin/xdotool', 'windowfocus', '--sync', window_id],
+                       env=env, check=True, timeout=3)
+        focused = subprocess.check_output(
+            ['/usr/bin/xdotool', 'getwindowfocus'], env=env, text=True, timeout=3,
+        ).strip()
+        if not focused or int(focused, 0) != int(window_id):
+            raise RuntimeError('headed browser window did not receive focus')
         before_pointer = pointer_position(env)
+        Site.control_events.clear()
         input_attempt(b'viewpass', 25, 25)
         after_view = pointer_position(env)
         input_attempt(b'fullpass', 30, 30)
@@ -381,13 +428,20 @@ def main():
         time.sleep(0.2)
         passive_events = event_count(BASE / 'xev.log')
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
-        passive_page_events = len(Site.control_events)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'F5'], env=env, check=True, timeout=3)
+        positive_phase_deadline = time.monotonic() + 3
+        while time.monotonic() < positive_phase_deadline and not any(
+            event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
+            for event in Site.control_events
+        ):
+            time.sleep(0.02)
+        _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
+            Site.control_events)
         if (before_pointer != [1, 1] or after_view != before_pointer
                 or after_full != before_pointer or passive_events or passive_keys
-                or passive_page_events or Site.submissions):
+                or not positive_barrier or initial_passive_page_events or Site.submissions):
             raise RuntimeError('passive viewer input reached headed browser')
-        subprocess.run(['/usr/bin/xdotool', 'windowfocus', '--sync', window_id],
-                       env=env, check=True, timeout=3)
+        Site.control_events.clear()
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'click', '1'],
@@ -396,15 +450,47 @@ def main():
         positive_deadline = time.monotonic() + 3
         positive_events = positive_keys = 0
         while time.monotonic() < positive_deadline:
-            positive_events = Site.control_events.count('pointerdown')
-            positive_keys = Site.control_events.count('keydown')
+            positive_events = sum(event.get('type') == 'pointerdown'
+                                  and event.get('phase') == 'positive-control'
+                                  for event in Site.control_events)
+            positive_keys = sum(event.get('type') == 'keydown'
+                                and event.get('phase') == 'positive-control'
+                                for event in Site.control_events)
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'F6'], env=env, check=True, timeout=3)
+        passive_phase_deadline = time.monotonic() + 3
+        while time.monotonic() < passive_phase_deadline and not any(
+            event.get('type') == 'barrier' and event.get('phase') == 'passive'
+            for event in Site.control_events
+        ):
+            time.sleep(0.02)
+        xev_before_passive = event_count(BASE / 'xev.log')
+        keys_before_passive = (BASE / 'xev.log').read_text().count('KeyPress event')
+        input_attempt(b'viewpass', 25, 25)
+        after_second_view = pointer_position(env)
+        input_attempt(b'fullpass', 30, 30)
+        after_second_full = pointer_position(env)
+        passive_events += event_count(BASE / 'xev.log') - xev_before_passive
+        passive_keys += (BASE / 'xev.log').read_text().count('KeyPress event') - keys_before_passive
+        subprocess.run(['/usr/bin/xdotool', 'key', 'F7'], env=env, check=True, timeout=3)
+        barrier_deadline = time.monotonic() + 3
+        while time.monotonic() < barrier_deadline and not any(
+            event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
+            for event in Site.control_events
+        ):
+            time.sleep(0.02)
+        _, _, passive_page_events, passive_page_phase_barrier = summarize_control_receipts(
+            Site.control_events)
+        passive_pointer_stable = (passive_pointer_unchanged(after_second_view, after_second_full,
+                                                             [700, 500]))
         details.update({'positive_control_events': positive_events,
                         'positive_control_key_events': positive_keys})
         after_local = pointer_position(env)
-        if after_local != [700, 500] or Site.submissions:
+        if (after_local != [700, 500] or not passive_pointer_stable or Site.submissions
+                or passive_page_events != 0 or not passive_page_phase_barrier
+                or passive_events or passive_keys):
             raise RuntimeError('positive local X input control disagrees')
         if not positive_controls_pass(positive_events, positive_keys):
             raise RuntimeError('positive local input controls were not observed')
@@ -490,7 +576,8 @@ def main():
         if (not handback_timeout_denied or handback_phase != 'pending'
                 or handback_input_denials != [True, True]
                 or len(calls) != before_handback_wire
-                or handback_pointer_after != handback_pointer_before
+                or not passive_pointer_unchanged(handback_pointer_before,
+                                                 handback_pointer_after, [700, 500])
                 or Site.submissions != 1):
             raise RuntimeError('uncertain handback admitted native input')
         details = {'status': 'linked_headed_submission_passed',
@@ -513,6 +600,7 @@ def main():
                    'passive_input_events': passive_events,
                    'passive_key_events': passive_keys,
                    'passive_page_input_events': passive_page_events,
+                   'passive_page_phase_barrier': passive_page_phase_barrier,
                    'positive_control_events': positive_events,
                    'positive_control_key_events': positive_keys,
                    'local_pointer_after': after_local,

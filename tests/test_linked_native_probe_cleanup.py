@@ -20,6 +20,28 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertFalse(probe.positive_controls_pass(True, 1))
         self.assertFalse(probe.positive_controls_pass(1, True))
 
+    def test_page_receipts_bind_positive_controls_and_drain_passive_phase(self):
+        receipts = [
+            {"type": "pointerdown", "phase": "positive-control"},
+            {"type": "keydown", "phase": "positive-control"},
+            {"type": "pointerdown", "phase": "passive"},
+            {"type": "barrier", "phase": "post-passive"},
+        ]
+        self.assertEqual(probe.summarize_control_receipts(receipts), (1, 1, 1, True))
+        delayed = [
+            {"type": "pointerdown", "phase": "positive-control"},
+            {"type": "keydown", "phase": "positive-control"},
+            {"type": "barrier", "phase": "post-passive"},
+        ]
+        self.assertEqual(probe.summarize_control_receipts(delayed), (1, 1, 0, True))
+        self.assertEqual(probe.summarize_control_receipts(receipts[:-1]), (1, 1, 1, False))
+
+    def test_passive_pointer_receipt_uses_worker_position_and_requires_stability(self):
+        expected = [700, 500]
+        self.assertTrue(probe.passive_pointer_unchanged(expected, expected, expected))
+        self.assertFalse(probe.passive_pointer_unchanged([40, 40], expected, expected))
+        self.assertFalse(probe.passive_pointer_unchanged(expected, [1, 1], expected))
+
     def test_process_group_inventory_detects_descendant_after_leader_exits(self):
         parent_channel, child_channel = socket.socketpair()
         sender = '''
