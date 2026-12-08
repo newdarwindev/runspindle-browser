@@ -206,6 +206,10 @@ def summarize_control_receipts(events):
 def passive_pointer_unchanged(before, after, expected):
     return before == expected and after == expected
 
+def select_fixture_window(windows_by_pid, fixture_pids):
+    matches = [row['window'] for row in windows_by_pid if row['pid'] in fixture_pids]
+    return matches[0] if len(matches) == 1 else None
+
 def api(route, method='GET', body=None):
     request = urllib.request.Request(
         'http://127.0.0.1:9867' + route,
@@ -359,6 +363,7 @@ def main():
         time.sleep(0.3)
         headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         chromium = []
+        fixture_profile_marker = f'--user-data-dir={BASE}/state/profiles/{profile["id"]}'
         for proc in Path('/proc').iterdir():
             if not proc.name.isdigit():
                 continue
@@ -369,6 +374,7 @@ def main():
                 environ = (proc / 'environ').read_bytes().split(b'\0')
                 chromium.append({'pid': int(proc.name), 'display': b'DISPLAY=:199' in environ,
                                  'headless': '--headless' in cmd,
+                                 'fixture_profile': fixture_profile_marker in cmd,
                                  'starttime': process_starttime(int(proc.name))})
             except OSError:
                 continue
@@ -404,9 +410,24 @@ def main():
             ['/usr/bin/xdotool', 'search', '--onlyvisible', '--class', 'chromium'],
             env=env, text=True, timeout=3,
         ).splitlines()
-        window_id = windows[-1].strip() if windows else ''
-        if not window_id.isdigit() or int(window_id) <= 0:
-            raise RuntimeError('headed browser window unavailable')
+        fixture_pids = {str(proc['pid']) for proc in chromium
+                        if proc['display'] and not proc['headless'] and proc['fixture_profile']}
+        windows_by_pid = []
+        for candidate in windows:
+            candidate = candidate.strip()
+            if not candidate.isdigit() or int(candidate) <= 0:
+                continue
+            properties = subprocess.check_output(
+                ['/usr/bin/xprop', '-id', candidate, '_NET_WM_PID'],
+                env=env, text=True, timeout=3,
+            )
+            pid = properties.rsplit('=', 1)[-1].strip()
+            windows_by_pid.append({'window': candidate, 'pid': pid})
+        window_id = select_fixture_window(windows_by_pid, fixture_pids)
+        if window_id is None:
+            details['fixture_window_inventory'] = windows_by_pid
+            details['fixture_process_count'] = len(fixture_pids)
+            raise RuntimeError('exact headed fixture browser window unavailable')
         watcher_log = (BASE / 'xev.log').open('xb')
         watcher = subprocess.Popen(
             ['/usr/bin/stdbuf', '-oL', '/usr/bin/xev', '-id', window_id,
@@ -440,6 +461,8 @@ def main():
         _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
             Site.control_events)
         details.update({'focused_window_id': focused, 'observed_window_id': window_id,
+                        'fixture_window_inventory': windows_by_pid,
+                        'fixture_process_count': len(fixture_pids),
                         'initial_passive_pointer': [before_pointer, after_view, after_full],
                         'initial_passive_x_events': passive_events,
                         'initial_passive_key_events': passive_keys,
