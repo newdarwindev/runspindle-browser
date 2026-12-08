@@ -561,13 +561,15 @@ def main():
             'width:innerWidth,height:innerHeight,control:(()=>{'
             'const x=Math.min(400,innerWidth-1),y=Math.min(300,innerHeight-1);'
             'const e=document.elementFromPoint(x,y);'
-            'return {x,y,interactive:!!e?.closest("a,button,input,select,textarea,[role=button]")};'
+            'return {x,y,target:!!e,'
+            'interactive:!!e?.closest("a,button,input,select,textarea,[role=button]")};'
             '})()})')
         if (not isinstance(page_state, dict) or page_state.get('focused') is not True
                 or page_state.get('visibility') != 'visible'
                 or type(page_state.get('width')) is not int or page_state['width'] < 2
                 or type(page_state.get('height')) is not int or page_state['height'] < 2
                 or not isinstance(page_state.get('control'), dict)
+                or page_state['control'].get('target') is not True
                 or page_state['control'].get('interactive') is not False):
             raise RuntimeError('headed fixture page focus readback disagrees')
         control_x = page_state['control']['x']
