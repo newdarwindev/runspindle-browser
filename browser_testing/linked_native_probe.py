@@ -114,6 +114,20 @@ def process_group_alive(groups):
             return True
     return False
 
+def headed_chromium_alive():
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            command = (entry / 'cmdline').read_bytes().replace(b'\0', b' ')
+            environment = (entry / 'environ').read_bytes().split(b'\0')
+        except FileNotFoundError:
+            continue
+        if (b'chromium' in command and b'DISPLAY=:199' in environment
+                and b'--headless' not in command):
+            return True
+    return False
+
 def port_accepting(port):
     with socket.socket() as probe:
         probe.settimeout(0.2)
@@ -578,7 +592,7 @@ def main():
             details['post_teardown_processes_absent'] = not any(
                 process_alive(pid) for pid in owned_pids
             ) and not any(process_identity_alive(pid, started) for pid, started in chromium_identities) \
-                and not process_group_alive(set(owned_groups))
+                and not process_group_alive(set(owned_groups)) and not headed_chromium_alive()
         except (OSError, ValueError, RuntimeError):
             details['post_teardown_processes_absent'] = False
             cleanup_errors.append('post_teardown_process_inventory')
