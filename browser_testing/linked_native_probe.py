@@ -13,6 +13,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import socket
 import sqlite3
 import ssl
 import subprocess
@@ -85,6 +86,14 @@ def stop(process):
             process.wait(timeout=3)
     return process.returncode
 
+def process_alive(pid):
+    return Path(f'/proc/{pid}').exists()
+
+def port_accepting(port):
+    with socket.socket() as probe:
+        probe.settimeout(0.2)
+        return probe.connect_ex(('127.0.0.1', port)) == 0
+
 def api(route, method='GET', body=None):
     request = urllib.request.Request(
         'http://127.0.0.1:9867' + route,
@@ -118,6 +127,7 @@ def main():
     kasm_log = (BASE / 'xkasmvnc.log').open('xb')
     pinch_log = (BASE / 'pinchtab.log').open('xb')
     kasm = pinch = restarted = None
+    owned_pids = []
     site = thread = watcher = watcher_log = store = restarted_log = None
     details = {'status': 'blocked'}
     qualified = False
@@ -130,6 +140,7 @@ def main():
             stdin=subprocess.DEVNULL, stdout=kasm_log, stderr=subprocess.STDOUT,
             start_new_session=True,
         )
+        owned_pids.append(kasm.pid)
         for _ in range(100):
             if kasm.poll() is not None:
                 raise RuntimeError('KasmVNC exited')
@@ -181,6 +192,7 @@ def main():
             env=env, stdin=subprocess.DEVNULL, stdout=pinch_log,
             stderr=subprocess.STDOUT, start_new_session=True,
         )
+        owned_pids.append(pinch.pid)
         for _ in range(100):
             if pinch.poll() is not None:
                 raise RuntimeError('PinchTab exited')
@@ -443,6 +455,7 @@ def main():
             ['/test-deps/pinchtab', 'server', '--bind', '127.0.0.1', '--port', '9867', '--headed'],
             env=env, stdin=subprocess.DEVNULL, stdout=restarted_log,
             stderr=subprocess.STDOUT, start_new_session=True)
+        owned_pids.append(restarted.pid)
         for _ in range(100):
             if restarted.poll() is not None:
                 raise RuntimeError('restarted PinchTab exited')
@@ -515,11 +528,19 @@ def main():
             if stream is not None:
                 stream.close()
         details['site_thread_stopped'] = thread is None or not thread.is_alive()
+        details['post_teardown_processes_absent'] = not any(
+            process_alive(pid) for pid in owned_pids
+        )
+        details['post_teardown_listeners_absent'] = not any(
+            port_accepting(port) for port in (5997, 9867)
+        )
         details['cleanup_errors'] = cleanup_errors
         details['status'] = ('linked_headed_submission_passed' if qualified and not cleanup_errors
                              and details['kasm_exit'] == 0
                              and details['restarted_pinchtab_exit'] == 0
-                             and details['site_thread_stopped'] else 'blocked')
+                             and details['site_thread_stopped']
+                             and details['post_teardown_processes_absent']
+                             and details['post_teardown_listeners_absent'] else 'blocked')
         (BASE / 'result.json').write_text(json.dumps(details, sort_keys=True, indent=2) + '\n')
         if details['status'] != 'linked_headed_submission_passed' and not active_error:
             raise RuntimeError('linked probe cleanup incomplete')
