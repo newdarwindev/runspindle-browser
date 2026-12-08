@@ -385,6 +385,9 @@ def main():
                                  'fixture_profile': has_exact_profile_argument(
                                      arguments, fixture_profile_marker),
                                  'debug_port': debug_port,
+                                 'debug_args': [value for value in arguments
+                                                if value.startswith(('--user-data-dir=',
+                                                                     '--remote-debugging-'))],
                                  'starttime': process_starttime(int(proc.name))})
             except OSError:
                 continue
@@ -395,6 +398,12 @@ def main():
             raise RuntimeError('fixture Chromium process is ambiguous')
         debug_port = fixture_processes[0]['debug_port']
         active_port = BASE / 'state' / 'profiles' / profile['id'] / 'DevToolsActivePort'
+        if not active_port.is_file():
+            details['debug_binding_diagnostic'] = {
+                'process_args': fixture_processes[0]['debug_args'],
+                'state_devtools_files': sorted(str(path.relative_to(BASE)) for path in
+                                               (BASE / 'state').rglob('DevToolsActivePort')),
+            }
         active_values = active_port.read_text().splitlines()
         if (not isinstance(debug_port, str) or not debug_port.isdigit()
                 or len(active_values) != 2 or active_values[0] != debug_port
