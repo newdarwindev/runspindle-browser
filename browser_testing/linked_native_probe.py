@@ -488,8 +488,6 @@ def main():
         focused_tab_id = target_info['targetId']
         page_cdp = DevTools(page_websocket_url(
             int(debug_port), tab_id, origin + '/'))
-        page_focus = evaluate(page_cdp,
-                              '({focused:document.hasFocus(),visibility:document.visibilityState})')
         time.sleep(0.2)
         chromium_identities = [
             (row['pid'], row['starttime']) for row in chromium
@@ -557,6 +555,17 @@ def main():
         ).strip()
         if not focused or int(focused, 0) != int(window_id):
             raise RuntimeError('headed browser window did not receive focus')
+        page_state = evaluate(
+            page_cdp,
+            '({focused:document.hasFocus(),visibility:document.visibilityState,'
+            'width:innerWidth,height:innerHeight})')
+        if (not isinstance(page_state, dict) or page_state.get('focused') is not True
+                or page_state.get('visibility') != 'visible'
+                or type(page_state.get('width')) is not int or page_state['width'] < 2
+                or type(page_state.get('height')) is not int or page_state['height'] < 2):
+            raise RuntimeError('headed fixture page focus readback disagrees')
+        control_x = min(20, page_state['width'] - 1)
+        control_y = min(20, page_state['height'] - 1)
         headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         before_pointer = pointer_position(env)
         Site.control_events.clear()
@@ -569,7 +578,7 @@ def main():
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        dispatch_pointer_control(page_cdp, 700, 500, 'right')
+        dispatch_pointer_control(page_cdp, control_x, control_y, 'right')
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -615,7 +624,7 @@ def main():
                 or not positive_barrier or initial_passive_page_events or Site.submissions):
             raise RuntimeError('passive viewer input reached headed browser')
         Site.control_events.clear()
-        dispatch_pointer_control(page_cdp, 700, 500, 'left')
+        dispatch_pointer_control(page_cdp, control_x, control_y, 'left')
         dispatch_key_control(page_cdp, 'a', 65)
         positive_deadline = time.monotonic() + 3
         positive_events = positive_keys = 0
@@ -629,7 +638,7 @@ def main():
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
-        dispatch_pointer_control(page_cdp, 700, 500, 'right')
+        dispatch_pointer_control(page_cdp, control_x, control_y, 'right')
         passive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < passive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'passive'
@@ -644,7 +653,7 @@ def main():
         after_second_full = pointer_position(env)
         passive_events += event_count(BASE / 'xev.log') - xev_before_passive
         passive_keys += (BASE / 'xev.log').read_text().count('KeyPress event') - keys_before_passive
-        dispatch_pointer_control(page_cdp, 700, 500, 'right')
+        dispatch_pointer_control(page_cdp, control_x, control_y, 'right')
         barrier_deadline = time.monotonic() + 3
         while time.monotonic() < barrier_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
@@ -658,7 +667,8 @@ def main():
         details.update({'positive_control_events': positive_events,
                         'positive_control_key_events': positive_keys,
                         'positive_control_source': 'pinned_chromium_cdp',
-                        'page_focus_readback': page_focus})
+                        'page_focus_readback': page_state,
+                        'page_control_point': [control_x, control_y]})
         after_local = pointer_position(env)
         if (after_local != [700, 500] or not passive_pointer_stable or Site.submissions
                 or passive_page_events != 0 or not passive_page_phase_barrier
