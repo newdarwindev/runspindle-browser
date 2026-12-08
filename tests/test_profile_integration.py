@@ -7,6 +7,7 @@ import sys
 import tempfile
 import traceback
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -56,7 +57,7 @@ class ProfileIntegrationTests(unittest.TestCase):
         ]
 
     def states(self, f: Fixture) -> list[str]:
-        with sqlite3.connect(f.custody / "custody.sqlite3") as db:
+        with closing(sqlite3.connect(f.custody / "custody.sqlite3")) as db, db:
             return [
                 row[0]
                 for row in db.execute("SELECT state FROM attempts ORDER BY rowid")

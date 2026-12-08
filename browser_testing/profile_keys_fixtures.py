@@ -7,6 +7,7 @@ import os
 import sqlite3
 import sys
 import time
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable
@@ -60,7 +61,7 @@ def provision(root: Path, mappings: tuple[Mapping, ...]) -> str:
         path = root / name
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
         os.close(fd)
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             for statement in ddl:
                 db.execute(statement)
             db.execute(f"PRAGMA application_id={app_id}")

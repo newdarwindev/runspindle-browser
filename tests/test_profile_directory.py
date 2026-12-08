@@ -134,7 +134,9 @@ class DirectoryTests(unittest.TestCase):
         self.assertEqual(self.run_action("save"), "stored")
 
         def persisted() -> tuple[list[tuple[Any, ...]], list[tuple[Any, ...]]]:
-            with closing(sqlite3.connect(self.store_path / "profiles.sqlite3")) as db:
+            with closing(
+                sqlite3.connect(self.store_path / "profiles.sqlite3")
+            ) as db, db:
                 return (
                     db.execute("SELECT * FROM profiles").fetchall(),
                     db.execute("SELECT * FROM checkpoints").fetchall(),
@@ -292,7 +294,7 @@ class DirectoryTests(unittest.TestCase):
         ):
             self.run_action("save")
         self.assertEqual(calls, 1)
-        with sqlite3.connect(self.store_path / "profiles.sqlite3") as db:
+        with closing(sqlite3.connect(self.store_path / "profiles.sqlite3")) as db, db:
             self.assertEqual(
                 db.execute("SELECT count(*) FROM checkpoints").fetchone()[0], 0
             )
@@ -753,7 +755,9 @@ with patch.object(socket.socket,'connect',side_effect=AssertionError('network fo
                     self.run_action("restore")
                 self.assertTrue(failed)
                 self.assertIsNone(failure.exception.__context__)
-                with sqlite3.connect(self.store_path / "profiles.sqlite3") as db:
+                with closing(
+                    sqlite3.connect(self.store_path / "profiles.sqlite3")
+                ) as db, db:
                     self.assertEqual(
                         db.execute("SELECT result FROM restores").fetchone()[0],
                         "unknown",
@@ -842,7 +846,9 @@ tree.close()
                 self.run_action("save")
                 result = self.child("forget", fault)
                 self.assertIn(result.returncode, (82, 84), result.stderr)
-                with sqlite3.connect(self.store_path / "profiles.sqlite3") as db:
+                with closing(
+                    sqlite3.connect(self.store_path / "profiles.sqlite3")
+                ) as db, db:
                     self.assertEqual(
                         db.execute("SELECT forgotten FROM profiles").fetchone()[0], 1
                     )
