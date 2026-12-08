@@ -42,6 +42,12 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertFalse(probe.passive_pointer_unchanged([40, 40], expected, expected))
         self.assertFalse(probe.passive_pointer_unchanged(expected, [1, 1], expected))
 
+    def test_window_selection_requires_exact_fixture_profile_process(self):
+        windows = [{"window": "0x1", "pid": "100"}, {"window": "0x2", "pid": "200"}]
+        self.assertEqual(probe.select_fixture_window(windows, {"200"}), "0x2")
+        self.assertIsNone(probe.select_fixture_window(windows, {"300"}))
+        self.assertIsNone(probe.select_fixture_window(windows, {"100", "200"}))
+
     def test_process_group_inventory_detects_descendant_after_leader_exits(self):
         parent_channel, child_channel = socket.socketpair()
         sender = '''
