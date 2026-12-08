@@ -6,6 +6,7 @@ not provide production handback, identity issuance, or CI admission.
 
 import contextlib
 from dataclasses import replace
+import errno
 import hashlib
 import http.client
 import http.server
@@ -89,10 +90,43 @@ def stop(process):
 def process_alive(pid):
     return Path(f'/proc/{pid}').exists()
 
+def process_starttime(pid):
+    fields = Path(f'/proc/{pid}/stat').read_text().rsplit(') ', 1)[1].split()
+    return int(fields[19])
+
+def process_identity_alive(pid, starttime):
+    try:
+        return process_starttime(pid) == starttime
+    except FileNotFoundError:
+        return False
+
+def process_group_alive(groups):
+    for entry in Path('/proc').iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            fields = (entry / 'stat').read_text().rsplit(') ', 1)[1].split()
+        except FileNotFoundError:
+            continue
+        if len(fields) <= 2:
+            raise RuntimeError('process inventory record is incomplete')
+        if int(fields[2]) in groups:
+            return True
+    return False
+
 def port_accepting(port):
     with socket.socket() as probe:
         probe.settimeout(0.2)
-        return probe.connect_ex(('127.0.0.1', port)) == 0
+        result = probe.connect_ex(('127.0.0.1', port))
+    if result == 0:
+        return True
+    if result == errno.ECONNREFUSED:
+        return False
+    raise OSError(result, 'listener probe outcome is indeterminate')
+
+def positive_controls_pass(events, key_events):
+    return (type(events) is int and events >= 1
+            and type(key_events) is int and key_events >= 1)
 
 def api(route, method='GET', body=None):
     request = urllib.request.Request(
@@ -128,6 +162,8 @@ def main():
     pinch_log = (BASE / 'pinchtab.log').open('xb')
     kasm = pinch = restarted = None
     owned_pids = []
+    owned_groups = []
+    chromium_identities = []
     site = thread = watcher = watcher_log = store = restarted_log = None
     details = {'status': 'blocked'}
     qualified = False
@@ -141,6 +177,7 @@ def main():
             start_new_session=True,
         )
         owned_pids.append(kasm.pid)
+        owned_groups.append(os.getpgid(kasm.pid))
         for _ in range(100):
             if kasm.poll() is not None:
                 raise RuntimeError('KasmVNC exited')
@@ -193,6 +230,7 @@ def main():
             stderr=subprocess.STDOUT, start_new_session=True,
         )
         owned_pids.append(pinch.pid)
+        owned_groups.append(os.getpgid(pinch.pid))
         for _ in range(100):
             if pinch.poll() is not None:
                 raise RuntimeError('PinchTab exited')
@@ -251,9 +289,14 @@ def main():
                     continue
                 environ = (proc / 'environ').read_bytes().split(b'\0')
                 chromium.append({'pid': int(proc.name), 'display': b'DISPLAY=:199' in environ,
-                                 'headless': '--headless' in cmd})
+                                 'headless': '--headless' in cmd,
+                                 'starttime': process_starttime(int(proc.name))})
             except OSError:
                 continue
+        chromium_identities = [
+            (row['pid'], row['starttime']) for row in chromium
+            if row['display'] and not row['headless']
+        ]
         lease_dir = BASE / 'synthetic-lease'
         lease_dir.mkdir()
         fixture = ControlFixture(lease_dir)
@@ -313,6 +356,8 @@ def main():
         after_local = pointer_position(env)
         if after_local != [40, 40] or Site.submissions:
             raise RuntimeError('positive local X input control disagrees')
+        if not positive_controls_pass(positive_events, positive_keys):
+            raise RuntimeError('positive local input controls were not observed')
         pre_action = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         context = ssl.create_default_context(cafile=str(cert))
         opener = urllib.request.build_opener(
@@ -456,6 +501,7 @@ def main():
             env=env, stdin=subprocess.DEVNULL, stdout=restarted_log,
             stderr=subprocess.STDOUT, start_new_session=True)
         owned_pids.append(restarted.pid)
+        owned_groups.append(os.getpgid(restarted.pid))
         for _ in range(100):
             if restarted.poll() is not None:
                 raise RuntimeError('restarted PinchTab exited')
@@ -528,19 +574,33 @@ def main():
             if stream is not None:
                 stream.close()
         details['site_thread_stopped'] = thread is None or not thread.is_alive()
-        details['post_teardown_processes_absent'] = not any(
-            process_alive(pid) for pid in owned_pids
-        )
-        details['post_teardown_listeners_absent'] = not any(
-            port_accepting(port) for port in (5997, 9867)
-        )
+        try:
+            details['post_teardown_processes_absent'] = not any(
+                process_alive(pid) for pid in owned_pids
+            ) and not any(process_identity_alive(pid, started) for pid, started in chromium_identities) \
+                and not process_group_alive(set(owned_groups))
+        except (OSError, ValueError, RuntimeError):
+            details['post_teardown_processes_absent'] = False
+            cleanup_errors.append('post_teardown_process_inventory')
+        try:
+            listener_ports = [5997, 9867]
+            if site is not None:
+                listener_ports.append(site.server_port)
+            details['post_teardown_listeners_absent'] = not any(
+                port_accepting(port) for port in listener_ports
+            )
+        except OSError:
+            details['post_teardown_listeners_absent'] = False
+            cleanup_errors.append('post_teardown_listener_inventory')
+        details['post_teardown_x_socket_absent'] = not Path('/tmp/.X11-unix/X199').exists()
         details['cleanup_errors'] = cleanup_errors
         details['status'] = ('linked_headed_submission_passed' if qualified and not cleanup_errors
                              and details['kasm_exit'] == 0
                              and details['restarted_pinchtab_exit'] == 0
                              and details['site_thread_stopped']
                              and details['post_teardown_processes_absent']
-                             and details['post_teardown_listeners_absent'] else 'blocked')
+                             and details['post_teardown_listeners_absent']
+                             and details['post_teardown_x_socket_absent'] else 'blocked')
         (BASE / 'result.json').write_text(json.dumps(details, sort_keys=True, indent=2) + '\n')
         if details['status'] != 'linked_headed_submission_passed' and not active_error:
             raise RuntimeError('linked probe cleanup incomplete')
