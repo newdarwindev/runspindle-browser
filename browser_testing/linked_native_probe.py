@@ -604,6 +604,7 @@ def main():
             time.sleep(0.02)
         _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
             Site.control_events)
+        details['site_control_event_receipts'] = Site.control_events[:20]
         if not positive_barrier:
             try:
                 details['page_control_events'] = evaluate(
