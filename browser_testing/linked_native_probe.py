@@ -33,7 +33,7 @@ from browser_runtime.effects import Denied
 from browser_testing.kasmvnc_native_probe import input_attempt, pointer_position, event_count
 from tests.test_control_leases import AGENT, HUMAN, ControlFixture
 from tests.test_guarded_effects import TARGET
-from tools.browser_cdp import DevTools
+from tools.browser_cdp import DevTools, evaluate
 
 BASE = Path('/evidence')
 PINCH_SHA = '9e11d16cb43c9ee52dd496529f96f745ab585fb43d8962aa54af2c938fbfd842'
@@ -224,6 +224,41 @@ def browser_websocket_url(port):
         raise RuntimeError('Chromium debugger endpoint readback disagrees')
     return url
 
+def page_websocket_url(port, tab_id, expected_url):
+    request = urllib.request.Request(f'http://127.0.0.1:{port}/json/list')
+    with urllib.request.urlopen(request, timeout=2) as response:
+        payload = json.loads(response.read(65536))
+    rows = [row for row in payload if isinstance(row, dict)
+            and row.get('id') == tab_id and row.get('type') == 'page'
+            and row.get('url') == expected_url] if isinstance(payload, list) else []
+    if len(rows) != 1:
+        raise RuntimeError('Chromium page target readback disagrees')
+    url = rows[0].get('webSocketDebuggerUrl')
+    try:
+        parsed = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        parsed_port = parsed.port if parsed is not None else None
+    except ValueError:
+        parsed = None
+        parsed_port = None
+    if (parsed is None or parsed.scheme != 'ws' or parsed.hostname != '127.0.0.1'
+            or parsed_port != port or parsed.path != f'/devtools/page/{tab_id}'):
+        raise RuntimeError('Chromium page debugger endpoint disagrees')
+    return url
+
+def dispatch_pointer_control(client, x, y, button):
+    for event_type in ('mousePressed', 'mouseReleased'):
+        client.call('Input.dispatchMouseEvent', {
+            'type': event_type, 'x': x, 'y': y,
+            'button': button, 'clickCount': 1,
+        })
+
+def dispatch_key_control(client, key, virtual_code):
+    for event_type in ('keyDown', 'keyUp'):
+        client.call('Input.dispatchKeyEvent', {
+            'type': event_type, 'key': key, 'code': key,
+            'windowsVirtualKeyCode': virtual_code,
+        })
+
 def positive_controls_pass(events, key_events):
     return (type(events) is int and events >= 1
             and type(key_events) is int and key_events >= 1)
@@ -288,7 +323,7 @@ def main():
     password.chmod(0o600)
     kasm_log = (BASE / 'xkasmvnc.log').open('xb')
     pinch_log = (BASE / 'pinchtab.log').open('xb')
-    kasm = pinch = restarted = None
+    kasm = pinch = restarted = page_cdp = None
     owned_pids = []
     owned_groups = []
     chromium_identities = []
@@ -451,6 +486,10 @@ def main():
                 or target_info.get('url') != origin + '/'):
             raise RuntimeError('activated Chromium target readback disagrees')
         focused_tab_id = target_info['targetId']
+        page_cdp = DevTools(page_websocket_url(
+            int(debug_port), tab_id, origin + '/'))
+        page_focus = evaluate(page_cdp,
+                              '({focused:document.hasFocus(),visibility:document.visibilityState})')
         time.sleep(0.2)
         chromium_identities = [
             (row['pid'], row['starttime']) for row in chromium
@@ -530,8 +569,7 @@ def main():
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '3'],
-                       env=env, check=True, timeout=3)
+        dispatch_pointer_control(page_cdp, 700, 500, 'right')
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -577,11 +615,8 @@ def main():
                 or not positive_barrier or initial_passive_page_events or Site.submissions):
             raise RuntimeError('passive viewer input reached headed browser')
         Site.control_events.clear()
-        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
-                       env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '1'],
-                       env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
+        dispatch_pointer_control(page_cdp, 700, 500, 'left')
+        dispatch_key_control(page_cdp, 'a', 65)
         positive_deadline = time.monotonic() + 3
         positive_events = positive_keys = 0
         while time.monotonic() < positive_deadline:
@@ -594,7 +629,7 @@ def main():
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
-        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
+        dispatch_pointer_control(page_cdp, 700, 500, 'right')
         passive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < passive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'passive'
@@ -609,7 +644,7 @@ def main():
         after_second_full = pointer_position(env)
         passive_events += event_count(BASE / 'xev.log') - xev_before_passive
         passive_keys += (BASE / 'xev.log').read_text().count('KeyPress event') - keys_before_passive
-        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
+        dispatch_pointer_control(page_cdp, 700, 500, 'right')
         barrier_deadline = time.monotonic() + 3
         while time.monotonic() < barrier_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
@@ -621,14 +656,16 @@ def main():
         passive_pointer_stable = (passive_pointer_unchanged(after_second_view, after_second_full,
                                                              [700, 500]))
         details.update({'positive_control_events': positive_events,
-                        'positive_control_key_events': positive_keys})
+                        'positive_control_key_events': positive_keys,
+                        'positive_control_source': 'pinned_chromium_cdp',
+                        'page_focus_readback': page_focus})
         after_local = pointer_position(env)
         if (after_local != [700, 500] or not passive_pointer_stable or Site.submissions
                 or passive_page_events != 0 or not passive_page_phase_barrier
                 or passive_events or passive_keys):
-            raise RuntimeError('positive local X input control disagrees')
+            raise RuntimeError('positive browser input control disagrees')
         if not positive_controls_pass(positive_events, positive_keys):
-            raise RuntimeError('positive local input controls were not observed')
+            raise RuntimeError('positive browser input controls were not observed')
         pre_action = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         context = ssl.create_default_context(cafile=str(cert))
         opener = urllib.request.build_opener(
@@ -836,6 +873,7 @@ def main():
         active_error = sys.exc_info()[0] is not None
         cleanup_errors = []
         for name, callback in (
+            ('page_cdp', lambda: page_cdp.close() if page_cdp is not None else None),
             ('store', lambda: store.close() if store is not None else None),
             ('watcher', lambda: stop(watcher) if watcher is not None else None),
             ('pinchtab', lambda: stop(pinch)),

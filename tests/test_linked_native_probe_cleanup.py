@@ -50,6 +50,41 @@ class LinkedNativeProbeChecks(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 probe.browser_websocket_url(port)
 
+    def test_page_websocket_readback_binds_exact_target_and_url(self):
+        port = 9871
+        tab_id = 'fixture-tab'
+        expected_url = 'https://127.0.0.1:40001/'
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _limit):
+                return json.dumps([{
+                    'id': tab_id, 'type': 'page', 'url': expected_url,
+                    'webSocketDebuggerUrl':
+                        f'ws://127.0.0.1:{port}/devtools/page/{tab_id}',
+                }]).encode()
+
+        with patch.object(probe.urllib.request, 'urlopen', return_value=Response()):
+            self.assertEqual(probe.page_websocket_url(port, tab_id, expected_url),
+                             f'ws://127.0.0.1:{port}/devtools/page/{tab_id}')
+
+        class WrongTargetResponse(Response):
+            def read(self, _limit):
+                return json.dumps([{
+                    'id': 'other-tab', 'type': 'page', 'url': expected_url,
+                    'webSocketDebuggerUrl':
+                        f'ws://127.0.0.1:{port}/devtools/page/other-tab',
+                }]).encode()
+
+        with patch.object(probe.urllib.request, 'urlopen', return_value=WrongTargetResponse()):
+            with self.assertRaises(RuntimeError):
+                probe.page_websocket_url(port, tab_id, expected_url)
+
     def test_positive_control_counts_reject_zero_and_json_booleans(self):
         self.assertTrue(probe.positive_controls_pass(1, 1))
         self.assertFalse(probe.positive_controls_pass(0, 1))
