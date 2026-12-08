@@ -121,6 +121,7 @@ def run(
             or not isinstance(receipt.get("tab_id"), str)
             or not receipt.get("tab_id")
             or receipt.get("focused_tab_id") != receipt.get("tab_id")
+            or receipt.get("focused_tab_url") != receipt.get("origin", "") + "/"
             or not isinstance(receipt.get("focused_fixture_frame_sha256"), str)
             or len(receipt["focused_fixture_frame_sha256"]) != 64
             or any(c not in "0123456789abcdef" for c in receipt["focused_fixture_frame_sha256"])
