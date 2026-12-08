@@ -152,3 +152,19 @@ clean. See `account-launcher-strix-evidence.json`.
 This verifies the repository launcher manually. It does not register/admit a
 runner, execute a GitHub Actions job, qualify production authority or migrate
 legacy state. Actual Actions verification remains outstanding.
+
+## Current manual Strix execution (2026-12-08)
+
+The current clean `origin/main` source at `7434d5a0` passed the repository
+launcher with the exact OpenBao 2.7.2, Chromium 156.0.8078.47, certutil and
+bubblewrap pins. The normal and optimized workers each passed both full-flow
+cases with no skips, failures, errors or private-output canary. The run used
+bubblewrap network and PID namespaces, read-only source and tool mounts, and
+private tmpfs fixture storage. The temporary launcher staging was removed and
+no worker process remained after exit.
+
+The current receipt is `account-strix-evidence-20261208.json`. The offline
+authority suites also passed 49 tests in normal and optimized Python, including
+wrong-account/origin, missing or expired grant, revocation, and zero-effect
+checks. Production authority and GitHub Actions admission remain unqualified;
+this Browser result does not qualify invoice/Core composition or Slack delivery.
