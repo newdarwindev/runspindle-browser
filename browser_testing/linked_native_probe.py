@@ -539,6 +539,20 @@ def main():
             time.sleep(0.02)
         _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
             Site.control_events)
+        if not positive_barrier:
+            try:
+                details['positive_marker_diagnostic'] = {
+                    'fixture_geometry': subprocess.check_output(
+                        ['/usr/bin/xdotool', 'getwindowgeometry', '--shell', window_id],
+                        env=env, text=True, timeout=3).splitlines(),
+                    'root_stacking': subprocess.run(
+                        ['/usr/bin/xprop', '-root', '_NET_CLIENT_LIST_STACKING'],
+                        env=env, capture_output=True, text=True, timeout=3,
+                        check=False).stdout.strip(),
+                    'focused_window': focused,
+                }
+            except (OSError, subprocess.SubprocessError):
+                details['positive_marker_diagnostic'] = {'status': 'unavailable'}
         details.update({'focused_window_id': focused, 'observed_window_id': window_id,
                         'focused_tab_id': focused_tab_id,
                         'focused_fixture_frame_sha256': headed.sha256,
