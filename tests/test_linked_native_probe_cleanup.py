@@ -1,7 +1,10 @@
 import errno
 import os
+import signal
 import socket
 import subprocess
+import sys
+import time
 import unittest
 from unittest.mock import patch
 
@@ -16,21 +19,39 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertFalse(probe.positive_controls_pass(True, 1))
         self.assertFalse(probe.positive_controls_pass(1, True))
 
-    def test_process_group_inventory_detects_child_until_reaped(self):
-        child = subprocess.Popen(
-            ["/bin/sleep", "30"], stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    def test_process_group_inventory_detects_descendant_after_leader_exits(self):
+        leader = subprocess.Popen(
+            [sys.executable, "-c",
+             "import subprocess,sys; p=subprocess.Popen(['/bin/sleep','30'],"
+             "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); "
+             "print(p.pid,flush=True)"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL, text=True,
             start_new_session=True,
         )
+        descendant = None
         try:
-            starttime = probe.process_starttime(child.pid)
-            self.assertTrue(probe.process_identity_alive(child.pid, starttime))
-            self.assertTrue(probe.process_group_alive({child.pid}))
+            descendant = int(leader.stdout.readline())
+            leader.wait(timeout=3)
+            self.assertTrue(probe.process_identity_alive(descendant,
+                                                        probe.process_starttime(descendant)))
+            self.assertTrue(probe.process_group_alive({leader.pid}))
         finally:
-            child.terminate()
-            child.wait(timeout=3)
-        self.assertFalse(probe.process_identity_alive(child.pid, starttime))
-        self.assertFalse(probe.process_group_alive({child.pid}))
+            if leader.stdout is not None:
+                leader.stdout.close()
+            if leader.poll() is None:
+                leader.terminate()
+                leader.wait(timeout=3)
+            try:
+                os.killpg(leader.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                pass
+        deadline = time.monotonic() + 3
+        while probe.process_group_alive({leader.pid}) and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertFalse(probe.process_group_alive({leader.pid}))
+        if descendant is not None:
+            self.assertFalse(probe.process_alive(descendant))
 
     def test_listener_inventory_requires_positive_refusal_for_absence(self):
         listener = socket.socket()
