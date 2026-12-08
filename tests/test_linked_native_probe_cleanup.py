@@ -45,17 +45,18 @@ finally:
         os.close(descriptor)
     channel.close()
 '''
-        leader = subprocess.Popen(
-            [sys.executable, "-c", sender, str(child_channel.fileno())],
-            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, pass_fds=(child_channel.fileno(),),
-            start_new_session=True,
-        )
-        child_channel.close()
+        leader = None
         descendant = None
         descendant_start = None
         descendant_fd = None
         try:
+            leader = subprocess.Popen(
+                [sys.executable, "-c", sender, str(child_channel.fileno())],
+                stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL, pass_fds=(child_channel.fileno(),),
+                start_new_session=True,
+            )
+            child_channel.close()
             message, ancillary, _, _ = parent_channel.recvmsg(
                 64, socket.CMSG_SPACE(array.array('i').itemsize))
             descendant = int(message)
@@ -74,8 +75,9 @@ finally:
             self.assertTrue(probe.process_group_alive({leader.pid}))
         finally:
             parent_channel.close()
+            child_channel.close()
             try:
-                if leader.poll() is None:
+                if leader is not None and leader.poll() is None:
                     leader.wait(timeout=6)
             finally:
                 if descendant_fd is not None:
