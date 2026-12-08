@@ -61,6 +61,8 @@ class Site(http.server.BaseHTTPRequestHandler):
 <form action="/submit" method="post"><button type="submit">Submit fixture</button></form>
 <script>
 let inputPhase = 'passive';
+let phaseStep = 0;
+const markerPhases = ['positive-control', 'passive', 'post-passive'];
 let receiptQueue = Promise.resolve();
 function recordReceipt(receipt) {
   receiptQueue = receiptQueue.then(() => fetch('/control-event', {
@@ -72,10 +74,10 @@ function recordReceipt(receipt) {
 }
 for (const type of ['pointerdown', 'keydown']) {
   document.addEventListener(type, event => {
-    if (type === 'keydown' && ['F5', 'F6', 'F7'].includes(event.code)) {
+    if (type === 'keydown' && event.code === 'ScrollLock') {
       event.preventDefault();
       event.stopPropagation();
-      inputPhase = ({F5: 'positive-control', F6: 'passive', F7: 'post-passive'})[event.code];
+      inputPhase = markerPhases[phaseStep++] || 'post-passive';
       recordReceipt({type: 'barrier', phase: inputPhase});
       return;
     }
@@ -209,6 +211,9 @@ def passive_pointer_unchanged(before, after, expected):
 def select_fixture_window(windows_by_pid, fixture_pids):
     matches = [row['window'] for row in windows_by_pid if row['pid'] in fixture_pids]
     return matches[0] if len(matches) == 1 else None
+
+def has_exact_profile_argument(arguments, expected):
+    return expected in arguments
 
 def api(route, method='GET', body=None):
     request = urllib.request.Request(
@@ -368,13 +373,15 @@ def main():
             if not proc.name.isdigit():
                 continue
             try:
-                cmd = (proc / 'cmdline').read_bytes().replace(b'\0', b' ').decode(errors='replace')
-                if 'chromium' not in cmd:
+                arguments = [value.decode(errors='replace') for value in
+                             (proc / 'cmdline').read_bytes().split(b'\0') if value]
+                if not any('chromium' in value for value in arguments):
                     continue
                 environ = (proc / 'environ').read_bytes().split(b'\0')
                 chromium.append({'pid': int(proc.name), 'display': b'DISPLAY=:199' in environ,
-                                 'headless': '--headless' in cmd,
-                                 'fixture_profile': fixture_profile_marker in cmd,
+                                 'headless': '--headless' in arguments,
+                                 'fixture_profile': has_exact_profile_argument(
+                                     arguments, fixture_profile_marker),
                                  'starttime': process_starttime(int(proc.name))})
             except OSError:
                 continue
@@ -451,7 +458,7 @@ def main():
         time.sleep(0.2)
         passive_events = event_count(BASE / 'xev.log')
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
-        subprocess.run(['/usr/bin/xdotool', 'key', 'F5'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -490,7 +497,7 @@ def main():
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
-        subprocess.run(['/usr/bin/xdotool', 'key', 'F6'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
         passive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < passive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'passive'
@@ -505,7 +512,7 @@ def main():
         after_second_full = pointer_position(env)
         passive_events += event_count(BASE / 'xev.log') - xev_before_passive
         passive_keys += (BASE / 'xev.log').read_text().count('KeyPress event') - keys_before_passive
-        subprocess.run(['/usr/bin/xdotool', 'key', 'F7'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
         barrier_deadline = time.monotonic() + 3
         while time.monotonic() < barrier_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
