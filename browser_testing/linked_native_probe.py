@@ -41,6 +41,7 @@ SAFE = ('-noWebsocket', '-disableBasicAuth', '-localhost', '-AcceptPointerEvents
 
 class Site(http.server.BaseHTTPRequestHandler):
     submissions = 0
+    control_events = []
 
     def log_message(self, *_):
         pass
@@ -56,7 +57,16 @@ class Site(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path == '/':
-            self.respond(200, b'<html><body style="background:#f00"><form action="/submit" method="post"><button type="submit">Submit fixture</button></form></body></html>')
+            self.respond(200, b'''<html><body style="background:#f00">
+<form action="/submit" method="post"><button type="submit">Submit fixture</button></form>
+<script>
+for (const type of ['pointerdown', 'keydown']) {
+  document.addEventListener(type, () => fetch('/control-event', {
+    method: 'POST', headers: {'Content-Type': 'application/json'},
+    body: JSON.stringify({type})
+  }));
+}
+</script></body></html>''')
         elif self.path == '/confirmation':
             self.respond(200, b'<html><body style="background:#0f0"><h1>Confirmed</h1></body></html>')
         elif self.path == '/ledger':
@@ -68,6 +78,19 @@ class Site(http.server.BaseHTTPRequestHandler):
         if self.path == '/submit':
             type(self).submissions += 1
             self.respond(303, location='/confirmation')
+        elif self.path == '/control-event':
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if not 0 < length <= 512:
+                    raise ValueError
+                event = json.loads(self.rfile.read(length))
+                if type(event) is not dict or event.get('type') not in ('pointerdown', 'keydown'):
+                    raise ValueError
+            except (ValueError, json.JSONDecodeError):
+                self.respond(400)
+                return
+            type(self).control_events.append(event['type'])
+            self.respond(204)
         else:
             self.respond(404)
 
@@ -225,6 +248,7 @@ def main():
                        check=True, stdout=subprocess.DEVNULL,
                        stderr=subprocess.DEVNULL, timeout=5)
         site = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Site)
+        Site.control_events = []
         tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
         tls.load_cert_chain(cert, key)
         site.socket = tls.wrap_socket(site.socket, server_side=True)
@@ -357,9 +381,10 @@ def main():
         time.sleep(0.2)
         passive_events = event_count(BASE / 'xev.log')
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+        passive_page_events = len(Site.control_events)
         if (before_pointer != [1, 1] or after_view != before_pointer
                 or after_full != before_pointer or passive_events or passive_keys
-                or Site.submissions):
+                or passive_page_events or Site.submissions):
             raise RuntimeError('passive viewer input reached headed browser')
         subprocess.run(['/usr/bin/xdotool', 'windowfocus', '--sync', window_id],
                        env=env, check=True, timeout=3)
@@ -368,11 +393,11 @@ def main():
         subprocess.run(['/usr/bin/xdotool', 'click', '1'],
                        env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
-        positive_deadline = time.monotonic() + 2
+        positive_deadline = time.monotonic() + 3
         positive_events = positive_keys = 0
         while time.monotonic() < positive_deadline:
-            positive_events = event_count(BASE / 'xev.log')
-            positive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+            positive_events = Site.control_events.count('pointerdown')
+            positive_keys = Site.control_events.count('keydown')
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
@@ -487,6 +512,7 @@ def main():
                    'passive_pointer': [before_pointer, after_view, after_full],
                    'passive_input_events': passive_events,
                    'passive_key_events': passive_keys,
+                   'passive_page_input_events': passive_page_events,
                    'positive_control_events': positive_events,
                    'positive_control_key_events': positive_keys,
                    'local_pointer_after': after_local,
