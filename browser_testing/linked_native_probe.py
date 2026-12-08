@@ -263,6 +263,10 @@ def positive_controls_pass(events, key_events):
     return (type(events) is int and events >= 1
             and type(key_events) is int and key_events >= 1)
 
+def has_phase_barrier(events, phase):
+    return any(event.get('type') == 'barrier' and event.get('phase') == phase
+               for event in events if isinstance(event, dict))
+
 def summarize_control_receipts(events):
     positive_pointer = sum(
         event.get('type') == 'pointerdown' and event.get('phase') == 'positive-control'
@@ -602,8 +606,8 @@ def main():
             for event in Site.control_events
         ):
             time.sleep(0.02)
-        _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
-            Site.control_events)
+        _, _, initial_passive_page_events, _ = summarize_control_receipts(Site.control_events)
+        positive_barrier = has_phase_barrier(Site.control_events, 'positive-control')
         details['site_control_event_receipts'] = Site.control_events[:20]
         if not positive_barrier:
             try:

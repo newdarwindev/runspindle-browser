@@ -108,6 +108,13 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertEqual(probe.summarize_control_receipts(delayed), (1, 1, 0, True))
         self.assertEqual(probe.summarize_control_receipts(receipts[:-1]), (1, 1, 1, False))
 
+    def test_phase_barrier_requires_exact_phase(self):
+        receipts = [{'type': 'barrier', 'phase': 'positive-control'},
+                    {'type': 'barrier', 'phase': 'post-passive'}]
+        self.assertTrue(probe.has_phase_barrier(receipts, 'positive-control'))
+        self.assertTrue(probe.has_phase_barrier(receipts, 'post-passive'))
+        self.assertFalse(probe.has_phase_barrier(receipts, 'passive'))
+
     def test_passive_pointer_receipt_uses_worker_position_and_requires_stability(self):
         expected = [700, 500]
         self.assertTrue(probe.passive_pointer_unchanged(expected, expected, expected))
