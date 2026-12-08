@@ -133,11 +133,12 @@ def run(
             or receipt.get("passive_input_events") != 0
             or receipt.get("passive_key_events") != 0
             or receipt.get("passive_page_input_events") != 0
+            or receipt.get("passive_page_phase_barrier") is not True
             or type(receipt.get("positive_control_events")) is not int
             or receipt["positive_control_events"] < 1
             or type(receipt.get("positive_control_key_events")) is not int
             or receipt["positive_control_key_events"] < 1
-            or receipt.get("local_pointer_after") != [40, 40]
+            or receipt.get("local_pointer_after") != [700, 500]
             or receipt.get("expired_input_denied") is not True
             or receipt.get("expired_wire_requests") != 0
             or receipt.get("synthetic_handback_timeout_denied") is not True
@@ -149,7 +150,7 @@ def run(
             or receipt.get("synthetic_handback_phase_after_restart") != "pending"
             or receipt.get("synthetic_handback_input_denials") != [True, True]
             or receipt.get("synthetic_handback_wire_requests") != 0
-            or receipt.get("handback_passive_pointer") != [[40, 40], [40, 40]]
+            or receipt.get("handback_passive_pointer") != [[700, 500], [700, 500]]
             or receipt.get("transport_restart_denied_without_connect") is not True
             or receipt.get("stale_input_denied") is not True
             or receipt.get("stale_wire_requests") != 0
