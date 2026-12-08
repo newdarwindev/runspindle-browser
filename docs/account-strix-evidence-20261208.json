@@ -1,0 +1,113 @@
+{
+  "schema_version": "runspindle.browser-account-e2e.v1",
+  "issue": 92,
+  "status": "passed",
+  "evidence_class": "isolated_real_openbao_chromium_synthetic_site_and_authority",
+  "observed_at": "2026-12-08T10:01:10Z",
+  "execution": {
+    "host": "kali-strix1",
+    "repository": "newdarwindev/runspindle-browser",
+    "source_commit": "7434d5a0422bb169ea5be17b45657679a82e4791",
+    "working_tree_clean_after": true,
+    "command": "TMPDIR=/srv/builds/cargo python3 -B tools/run_isolated_account_e2e.py --bao /srv/builds/runspindle-quality/native-browser-20261207/openbao-v2.7.2/bao --chromium /usr/lib/chromium/chromium --certutil /srv/builds/cargo/certutil-candidate-20261208/nss-3.132/usr/bin/certutil",
+    "launcher_sha256": "c88dd4f291e9ba73c1f5ae1601f192a26cc14a394b6ccb2662be27b8ad30823b",
+    "isolation": [
+      "bubblewrap network namespace",
+      "bubblewrap PID namespace",
+      "private tmpfs for fixture data",
+      "read-only host source and tool mounts",
+      "cleared child environment"
+    ],
+    "launcher_sha256": "c88dd4f291e9ba73c1f5ae1601f192a26cc14a394b6ccb2662be27b8ad30823b"
+  },
+  "dependencies": {
+    "openbao": {
+      "version": "2.7.2",
+      "path": "/srv/builds/runspindle-quality/native-browser-20261207/openbao-v2.7.2/bao",
+      "sha256": "9c5f36287c673f386e1533e9c044169a248e4ee50dd54810fa766e95bd41b788"
+    },
+    "chromium": {
+      "version": "156.0.8078.47",
+      "path": "/usr/lib/chromium/chromium",
+      "sha256": "32a85cb0cf284adc64c04c4059a9416750b0143488f3d623f0efad81a4aee9e1"
+    },
+    "certutil": {
+      "package": "libnss3-tools 2:3.132-1 amd64",
+      "archive_url": "https://snapshot.debian.org/archive/debian/20261028T082455Z/pool/main/n/nss/libnss3-tools_3.132-1_amd64.deb",
+      "archive_sha1": "5419ea9ff9c156de94aea384d51ea4c00801f735",
+      "archive_sha256": "8088c3f82ac7ccf8c77a500b21993a28e22474d9c7d066b211240cbffd357ded",
+      "path": "/srv/builds/cargo/certutil-candidate-20261208/nss-3.132/usr/bin/certutil",
+      "binary_sha256": "d5bf6c43189c977e2be9cdf50e1ae0f298585f43ed49cff459734e8a044a41ff"
+    },
+    "bubblewrap": {
+      "path": "/usr/bin/bwrap",
+      "sha256": "263a40b4dca7b24d47c05bf2f64d05093dbefa8577c556c9a185040a173bf7b8"
+    }
+  },
+  "lane_receipt": {
+    "exit_code": 0,
+    "status": "passed",
+    "modes": [
+      {
+        "optimization": 0,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "private_output_canary_detected": false,
+        "evidence_class": "isolated_real_upstreams_synthetic_authority_and_site"
+      },
+      {
+        "optimization": 1,
+        "tests": 2,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0,
+        "private_output_canary_detected": false,
+        "evidence_class": "isolated_real_upstreams_synthetic_authority_and_site"
+      }
+    ],
+    "coverage": [
+      "owner-approved synthetic login and actual OpenBao credential save",
+      "lost OpenBao write acknowledgement reconciled without a second POST",
+      "fresh Chromium profile denied before authorized reuse",
+      "one separately authorized site action with independent readback",
+      "no-consent and failed-login cases made zero vault writes"
+    ],
+    "source_hashes": {
+      "browser_testing/account_e2e.py": "39c954d45f05c66655a0f98763c1f1836a670f9ddff4f3068d8f782abbe36a91",
+      "browser_runtime/autosave.py": "c3e17e3e75b7ca31eec07f5fa5512916c811100394cb0472b0cec62d440c5123",
+      "browser_runtime/openbao.py": "b6b3c37ba8848d2416f9f19a1a2bb2a8cdbfad98016a42c32b9a917c65153a7c",
+      "tests/test_account_e2e.py": "ee13a5f8a6309e7384561e2be91b0b9f58b5df219a58624cba9156fe1a4a11c6",
+      "tests/test_account_openbao.py": "4ed707544888832bdaf0e05f90614e5f0d87cd5e3000f4733d445febd4f76378",
+      "tools/qualify_account_e2e.py": "1ad1661ad483964bccbd5674247f6aed60d77644d8168716b807940d08394954"
+    }
+  },
+  "offline_authority_tests": {
+    "commands": [
+      "python3 -m unittest tests.test_autosave tests.test_account_login_capture tests.test_trusted_credentials -v",
+      "python3 -O -m unittest tests.test_autosave tests.test_account_login_capture tests.test_trusted_credentials -v"
+    ],
+    "tests_per_mode": 49,
+    "status": "passed",
+    "covers": [
+      "wrong account and origin",
+      "missing or expired consent and grants",
+      "revocation and changed target",
+      "forged or stale observations",
+      "zero unauthorized capture, vault read, or write effects"
+    ]
+  },
+  "cleanup": {
+    "launcher_staging_removed": true,
+    "matching_worker_processes_after_exit": 0,
+    "fixture_filesystem": "private tmpfs removed with namespace",
+    "source_tree_changed": false
+  },
+  "scope": {
+    "production_authority": "not_qualified",
+    "github_actions_admission": "not_qualified",
+    "invoice_core_integration": "not_run",
+    "slack_original_thread_delivery": "not_run"
+  }
+}
