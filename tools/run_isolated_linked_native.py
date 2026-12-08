@@ -118,6 +118,12 @@ def run(
             or receipt.get("pinchtab_adapter_sha256") != digest(ROOT / "browser_runtime/pinchtab_native.py")
             or receipt.get("kasmvnc_adapter_sha256") != digest(ROOT / "browser_runtime/kasmvnc_native.py")
             or receipt.get("probe_sha256") != digest(WORKER)
+            or not isinstance(receipt.get("tab_id"), str)
+            or not receipt.get("tab_id")
+            or receipt.get("focused_tab_id") != receipt.get("tab_id")
+            or not isinstance(receipt.get("focused_fixture_frame_sha256"), str)
+            or len(receipt["focused_fixture_frame_sha256"]) != 64
+            or any(c not in "0123456789abcdef" for c in receipt["focused_fixture_frame_sha256"])
             or receipt.get("instance_mode") != "headed"
             or receipt.get("instance_headless") is not False
             or not str(receipt.get("observed_window_id", "")).isdigit()
