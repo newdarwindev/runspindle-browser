@@ -30,11 +30,14 @@ class LinkedNativeProbeChecks(unittest.TestCase):
             start_new_session=True,
         )
         descendant = None
+        descendant_start = None
+        descendant_fd = None
         try:
             descendant = int(leader.stdout.readline())
+            descendant_start = probe.process_starttime(descendant)
+            descendant_fd = os.pidfd_open(descendant)
             leader.wait(timeout=3)
-            self.assertTrue(probe.process_identity_alive(descendant,
-                                                        probe.process_starttime(descendant)))
+            self.assertTrue(probe.process_identity_alive(descendant, descendant_start))
             self.assertTrue(probe.process_group_alive({leader.pid}))
         finally:
             if leader.stdout is not None:
@@ -42,16 +45,19 @@ class LinkedNativeProbeChecks(unittest.TestCase):
             if leader.poll() is None:
                 leader.terminate()
                 leader.wait(timeout=3)
-            try:
-                os.killpg(leader.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
+            if descendant_fd is not None:
+                try:
+                    signal.pidfd_send_signal(descendant_fd, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
         deadline = time.monotonic() + 3
         while probe.process_group_alive({leader.pid}) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertFalse(probe.process_group_alive({leader.pid}))
-        if descendant is not None:
-            self.assertFalse(probe.process_alive(descendant))
+        if descendant is not None and descendant_start is not None:
+            self.assertFalse(probe.process_identity_alive(descendant, descendant_start))
+        if descendant_fd is not None:
+            os.close(descendant_fd)
 
     def test_listener_inventory_requires_positive_refusal_for_absence(self):
         listener = socket.socket()
