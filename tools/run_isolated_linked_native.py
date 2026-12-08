@@ -132,6 +132,7 @@ def run(
             or receipt.get("passive_pointer") != [[1, 1], [1, 1], [1, 1]]
             or receipt.get("passive_input_events") != 0
             or receipt.get("passive_key_events") != 0
+            or receipt.get("passive_page_input_events") != 0
             or type(receipt.get("positive_control_events")) is not int
             or receipt["positive_control_events"] < 1
             or type(receipt.get("positive_control_key_events")) is not int
