@@ -1,3 +1,4 @@
+import array
 import errno
 import os
 import signal
@@ -20,44 +21,76 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertFalse(probe.positive_controls_pass(1, True))
 
     def test_process_group_inventory_detects_descendant_after_leader_exits(self):
+        parent_channel, child_channel = socket.socketpair()
+        sender = '''
+import array, os, socket, subprocess, sys
+channel = socket.socket(fileno=int(sys.argv[1]))
+child = subprocess.Popen(['/bin/sleep', '30'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+descriptor = None
+try:
+    descriptor = os.pidfd_open(child.pid)
+    channel.sendmsg([str(child.pid).encode()],
+                    [(socket.SOL_SOCKET, socket.SCM_RIGHTS, array.array('i', [descriptor]).tobytes())])
+    if channel.recv(1) != b'1':
+        child.terminate()
+        child.wait(timeout=3)
+except BaseException:
+    if child.poll() is None:
+        child.terminate()
+        child.wait(timeout=3)
+    raise
+finally:
+    if descriptor is not None:
+        os.close(descriptor)
+    channel.close()
+'''
         leader = subprocess.Popen(
-            [sys.executable, "-c",
-             "import subprocess,sys; p=subprocess.Popen(['/bin/sleep','30'],"
-             "stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL); "
-             "print(p.pid,flush=True)"],
-            stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True,
+            [sys.executable, "-c", sender, str(child_channel.fileno())],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, pass_fds=(child_channel.fileno(),),
             start_new_session=True,
         )
+        child_channel.close()
         descendant = None
         descendant_start = None
         descendant_fd = None
         try:
-            descendant = int(leader.stdout.readline())
+            message, ancillary, _, _ = parent_channel.recvmsg(
+                64, socket.CMSG_SPACE(array.array('i').itemsize))
+            descendant = int(message)
+            for level, kind, data in ancillary:
+                if level == socket.SOL_SOCKET and kind == socket.SCM_RIGHTS:
+                    received = array.array('i')
+                    received.frombytes(data[:received.itemsize])
+                    if received:
+                        descendant_fd = received[0]
+                        break
+            self.assertIsNotNone(descendant_fd)
             descendant_start = probe.process_starttime(descendant)
-            descendant_fd = os.pidfd_open(descendant)
+            parent_channel.sendall(b'1')
             leader.wait(timeout=3)
             self.assertTrue(probe.process_identity_alive(descendant, descendant_start))
             self.assertTrue(probe.process_group_alive({leader.pid}))
         finally:
-            if leader.stdout is not None:
-                leader.stdout.close()
-            if leader.poll() is None:
-                leader.terminate()
-                leader.wait(timeout=3)
-            if descendant_fd is not None:
-                try:
-                    signal.pidfd_send_signal(descendant_fd, signal.SIGTERM)
-                except ProcessLookupError:
-                    pass
+            parent_channel.close()
+            try:
+                if leader.poll() is None:
+                    leader.wait(timeout=6)
+            finally:
+                if descendant_fd is not None:
+                    try:
+                        signal.pidfd_send_signal(descendant_fd, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    finally:
+                        os.close(descendant_fd)
         deadline = time.monotonic() + 3
         while probe.process_group_alive({leader.pid}) and time.monotonic() < deadline:
             time.sleep(0.02)
         self.assertFalse(probe.process_group_alive({leader.pid}))
         if descendant is not None and descendant_start is not None:
             self.assertFalse(probe.process_identity_alive(descendant, descendant_start))
-        if descendant_fd is not None:
-            os.close(descendant_fd)
 
     def test_listener_inventory_requires_positive_refusal_for_absence(self):
         listener = socket.socket()
