@@ -452,7 +452,6 @@ def main():
             raise RuntimeError('activated Chromium target readback disagrees')
         focused_tab_id = target_info['targetId']
         time.sleep(0.2)
-        headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         chromium_identities = [
             (row['pid'], row['starttime']) for row in chromium
             if row['display'] and not row['headless']
@@ -519,6 +518,7 @@ def main():
         ).strip()
         if not focused or int(focused, 0) != int(window_id):
             raise RuntimeError('headed browser window did not receive focus')
+        headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         before_pointer = pointer_position(env)
         Site.control_events.clear()
         input_attempt(b'viewpass', 25, 25)
