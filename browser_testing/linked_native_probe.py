@@ -530,7 +530,7 @@ def main():
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '--window', window_id, '3'],
+        subprocess.run(['/usr/bin/xdotool', 'click', '3'],
                        env=env, check=True, timeout=3)
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
@@ -546,6 +546,11 @@ def main():
                     'fixture_geometry': subprocess.check_output(
                         ['/usr/bin/xdotool', 'getwindowgeometry', '--shell', window_id],
                         env=env, text=True, timeout=3).splitlines(),
+                    'root_window_ids': [line.strip().split()[0]
+                                        for line in subprocess.check_output(
+                                            ['/usr/bin/xwininfo', '-root', '-tree'],
+                                            env=env, text=True, timeout=3).splitlines()
+                                        if line.startswith('     0x')],
                     'root_stacking': subprocess.run(
                         ['/usr/bin/xprop', '-root', '_NET_CLIENT_LIST_STACKING'],
                         env=env, capture_output=True, text=True, timeout=3,
@@ -571,7 +576,7 @@ def main():
         Site.control_events.clear()
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '--window', window_id, '1'],
+        subprocess.run(['/usr/bin/xdotool', 'click', '1'],
                        env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
         positive_deadline = time.monotonic() + 3
