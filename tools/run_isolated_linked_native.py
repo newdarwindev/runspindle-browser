@@ -132,9 +132,9 @@ def run(
             or receipt.get("passive_pointer") != [[1, 1], [1, 1], [1, 1]]
             or receipt.get("passive_input_events") != 0
             or receipt.get("passive_key_events") != 0
-            or not isinstance(receipt.get("positive_control_events"), int)
+            or type(receipt.get("positive_control_events")) is not int
             or receipt["positive_control_events"] < 1
-            or not isinstance(receipt.get("positive_control_key_events"), int)
+            or type(receipt.get("positive_control_key_events")) is not int
             or receipt["positive_control_key_events"] < 1
             or receipt.get("local_pointer_after") != [40, 40]
             or receipt.get("expired_input_denied") is not True
@@ -159,6 +159,7 @@ def run(
             or receipt.get("site_thread_stopped") is not True
             or receipt.get("post_teardown_processes_absent") is not True
             or receipt.get("post_teardown_listeners_absent") is not True
+            or receipt.get("post_teardown_x_socket_absent") is not True
             or receipt.get("cleanup_errors") != []
             or not all(str(receipt.get(field, "")).isdigit() for field in (
                 "kasm_starttime", "kasm_listener_inode",
