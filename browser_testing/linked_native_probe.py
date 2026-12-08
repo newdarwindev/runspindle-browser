@@ -72,18 +72,17 @@ function recordReceipt(receipt) {
     if (!response.ok) throw new Error('receipt rejected');
   });
 }
-for (const type of ['pointerdown', 'keydown']) {
-  document.addEventListener(type, event => {
-    if (type === 'keydown' && event.code === 'ScrollLock') {
-      event.preventDefault();
-      event.stopPropagation();
-      inputPhase = markerPhases[phaseStep++] || 'post-passive';
-      recordReceipt({type: 'barrier', phase: inputPhase});
-      return;
-    }
-    recordReceipt({type, phase: inputPhase});
-  });
-}
+document.addEventListener('pointerdown', event => {
+  if (event.button === 2 && event.isTrusted && phaseStep < markerPhases.length) {
+    event.preventDefault();
+    event.stopPropagation();
+    inputPhase = markerPhases[phaseStep++];
+    recordReceipt({type: 'barrier', phase: inputPhase});
+    return;
+  }
+  recordReceipt({type: 'pointerdown', phase: inputPhase});
+});
+document.addEventListener('keydown', () => recordReceipt({type: 'keydown', phase: inputPhase}));
 </script></body></html>''')
         elif self.path == '/confirmation':
             self.respond(200, b'<html><body style="background:#0f0"><h1>Confirmed</h1></body></html>')
@@ -458,7 +457,9 @@ def main():
         time.sleep(0.2)
         passive_events = event_count(BASE / 'xev.log')
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
-        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
+                       env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -497,7 +498,7 @@ def main():
             if positive_controls_pass(positive_events, positive_keys):
                 break
             time.sleep(0.05)
-        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
         passive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < passive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'passive'
@@ -512,7 +513,7 @@ def main():
         after_second_full = pointer_position(env)
         passive_events += event_count(BASE / 'xev.log') - xev_before_passive
         passive_keys += (BASE / 'xev.log').read_text().count('KeyPress event') - keys_before_passive
-        subprocess.run(['/usr/bin/xdotool', 'key', 'Scroll_Lock'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
         barrier_deadline = time.monotonic() + 3
         while time.monotonic() < barrier_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'post-passive'
