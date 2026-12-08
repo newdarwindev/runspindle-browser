@@ -361,14 +361,25 @@ def main():
                 or after_full != before_pointer or passive_events or passive_keys
                 or Site.submissions):
             raise RuntimeError('passive viewer input reached headed browser')
-        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '40', '40'],
+        subprocess.run(['/usr/bin/xdotool', 'windowfocus', '--sync', window_id],
+                       env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
+                       env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'click', '1'],
                        env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
-        time.sleep(0.2)
-        positive_events = event_count(BASE / 'xev.log')
-        positive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+        positive_deadline = time.monotonic() + 2
+        positive_events = positive_keys = 0
+        while time.monotonic() < positive_deadline:
+            positive_events = event_count(BASE / 'xev.log')
+            positive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
+            if positive_controls_pass(positive_events, positive_keys):
+                break
+            time.sleep(0.05)
+        details.update({'positive_control_events': positive_events,
+                        'positive_control_key_events': positive_keys})
         after_local = pointer_position(env)
-        if after_local != [40, 40] or Site.submissions:
+        if after_local != [700, 500] or Site.submissions:
             raise RuntimeError('positive local X input control disagrees')
         if not positive_controls_pass(positive_events, positive_keys):
             raise RuntimeError('positive local input controls were not observed')
