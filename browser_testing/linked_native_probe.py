@@ -574,6 +574,13 @@ def main():
             raise RuntimeError('headed fixture page focus readback disagrees')
         control_x = page_state['control']['x']
         control_y = page_state['control']['y']
+        details['page_focus_readback'] = page_state
+        evaluate(page_cdp,
+                 'window.__linkedProbeEvents=[];'
+                 'document.addEventListener("pointerdown",e=>window.__linkedProbeEvents.push('
+                 '{type:"pointerdown",trusted:e.isTrusted,button:e.button,x:e.clientX,y:e.clientY}),true);'
+                 'document.addEventListener("keydown",e=>window.__linkedProbeEvents.push('
+                 '{type:"keydown",trusted:e.isTrusted,key:e.key}),true);true')
         headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         before_pointer = pointer_position(env)
         Site.control_events.clear()
@@ -587,6 +594,8 @@ def main():
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
         dispatch_pointer_control(page_cdp, control_x, control_y, 'right')
+        details['cdp_positive_pointer_readback'] = evaluate(
+            page_cdp, 'window.__linkedProbeEvents.slice(0,4)')
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -597,6 +606,9 @@ def main():
             Site.control_events)
         if not positive_barrier:
             try:
+                details['page_control_events'] = evaluate(
+                    page_cdp, 'window.__linkedProbeEvents.slice(0,8)')
+                details['page_input_phase'] = evaluate(page_cdp, 'inputPhase')
                 details['positive_marker_diagnostic'] = {
                     'fixture_geometry': subprocess.check_output(
                         ['/usr/bin/xdotool', 'getwindowgeometry', '--shell', window_id],
