@@ -48,6 +48,14 @@ class LinkedNativeProbeChecks(unittest.TestCase):
         self.assertIsNone(probe.select_fixture_window(windows, {"300"}))
         self.assertIsNone(probe.select_fixture_window(windows, {"100", "200"}))
 
+    def test_profile_argument_must_match_exact_user_data_directory(self):
+        expected = "--user-data-dir=/evidence/state/profiles/prof_fixture"
+        self.assertTrue(probe.has_exact_profile_argument([expected], expected))
+        self.assertFalse(probe.has_exact_profile_argument(
+            [expected + "-other"], expected))
+        self.assertFalse(probe.has_exact_profile_argument(
+            ["--other=" + expected], expected))
+
     def test_process_group_inventory_detects_descendant_after_leader_exits(self):
         parent_channel, child_channel = socket.socketpair()
         sender = '''
