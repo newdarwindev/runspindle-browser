@@ -372,11 +372,19 @@ def main():
             stderr=subprocess.DEVNULL, check=True, timeout=5,
         )
         focused_tabs = api('/tabs')
-        tab_rows = focused_tabs.get('tabs') if isinstance(focused_tabs, dict) else None
+        tab_rows = (focused_tabs.get('tabs') if isinstance(focused_tabs, dict)
+                    else focused_tabs if isinstance(focused_tabs, list) else None)
+        safe_tab_inventory = ([{key: row.get(key) for key in ('id', 'tabId', 'url', 'status')}
+                               for row in tab_rows if isinstance(row, dict)]
+                              if isinstance(tab_rows, list) else [])
         if (not isinstance(tab_rows, list) or not tab_rows
                 or not isinstance(tab_rows[0], dict)
                 or tab_rows[0].get('id') != tab_id
                 or tab_rows[0].get('url') != origin + '/'):
+            details['tab_readback'] = {'response_type': type(focused_tabs).__name__,
+                                       'response_keys': sorted(focused_tabs.keys())
+                                       if isinstance(focused_tabs, dict) else [],
+                                       'rows': safe_tab_inventory}
             raise RuntimeError('focused PinchTab tab readback disagrees')
         focused_tab_id = tab_rows[0]['id']
         time.sleep(0.2)
