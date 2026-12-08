@@ -32,6 +32,7 @@ from browser_runtime.effects import Denied
 from browser_testing.kasmvnc_native_probe import input_attempt, pointer_position, event_count
 from tests.test_control_leases import AGENT, HUMAN, ControlFixture
 from tests.test_guarded_effects import TARGET
+from tools.browser_cdp import DevTools
 
 BASE = Path('/evidence')
 PINCH_SHA = '9e11d16cb43c9ee52dd496529f96f745ab585fb43d8962aa54af2c938fbfd842'
@@ -366,29 +367,6 @@ def main():
             raise RuntimeError('initial fixture button not observed')
         ref = buttons[0]['ref']
         time.sleep(0.3)
-        subprocess.run(
-            ['/test-deps/pinchtab', '--server', 'http://127.0.0.1:9867', 'tab', tab_id],
-            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL, check=True, timeout=5,
-        )
-        focused_tabs = api('/tabs')
-        tab_rows = (focused_tabs.get('tabs') if isinstance(focused_tabs, dict)
-                    else focused_tabs if isinstance(focused_tabs, list) else None)
-        safe_tab_inventory = ([{key: row.get(key) for key in ('id', 'tabId', 'url', 'status')}
-                               for row in tab_rows if isinstance(row, dict)]
-                              if isinstance(tab_rows, list) else [])
-        if (not isinstance(tab_rows, list) or not tab_rows
-                or not isinstance(tab_rows[0], dict)
-                or tab_rows[0].get('id') != tab_id
-                or tab_rows[0].get('url') != origin + '/'):
-            details['tab_readback'] = {'response_type': type(focused_tabs).__name__,
-                                       'response_keys': sorted(focused_tabs.keys())
-                                       if isinstance(focused_tabs, dict) else [],
-                                       'rows': safe_tab_inventory}
-            raise RuntimeError('focused PinchTab tab readback disagrees')
-        focused_tab_id = tab_rows[0]['id']
-        time.sleep(0.2)
-        headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         chromium = []
         fixture_profile_marker = f'--user-data-dir={BASE}/state/profiles/{profile["id"]}'
         for proc in Path('/proc').iterdir():
@@ -400,13 +378,40 @@ def main():
                 if not any('chromium' in value for value in arguments):
                     continue
                 environ = (proc / 'environ').read_bytes().split(b'\0')
+                debug_port = next((value.partition('=')[2] for value in arguments
+                                   if value.startswith('--remote-debugging-port=')), None)
                 chromium.append({'pid': int(proc.name), 'display': b'DISPLAY=:199' in environ,
                                  'headless': '--headless' in arguments,
                                  'fixture_profile': has_exact_profile_argument(
                                      arguments, fixture_profile_marker),
+                                 'debug_port': debug_port,
                                  'starttime': process_starttime(int(proc.name))})
             except OSError:
                 continue
+        fixture_processes = [proc for proc in chromium
+                             if proc['display'] and not proc['headless']
+                             and proc['fixture_profile']]
+        if len(fixture_processes) != 1:
+            raise RuntimeError('fixture Chromium process is ambiguous')
+        debug_port = fixture_processes[0]['debug_port']
+        active_port = BASE / 'state' / 'profiles' / profile['id'] / 'DevToolsActivePort'
+        active_values = active_port.read_text().splitlines()
+        if (not isinstance(debug_port, str) or not debug_port.isdigit()
+                or len(active_values) != 2 or active_values[0] != debug_port
+                or not active_values[1].startswith('/devtools/browser/')):
+            raise RuntimeError('fixture Chromium debugger binding disagrees')
+        cdp = DevTools(f'ws://127.0.0.1:{debug_port}{active_values[1]}')
+        try:
+            cdp.call('Target.activateTarget', {'targetId': tab_id})
+            target_info = cdp.call('Target.getTargetInfo', {'targetId': tab_id}).get('targetInfo')
+        finally:
+            cdp.close()
+        if (not isinstance(target_info, dict) or target_info.get('targetId') != tab_id
+                or target_info.get('url') != origin + '/'):
+            raise RuntimeError('activated Chromium target readback disagrees')
+        focused_tab_id = target_info['targetId']
+        time.sleep(0.2)
+        headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         chromium_identities = [
             (row['pid'], row['starttime']) for row in chromium
             if row['display'] and not row['headless']
@@ -659,6 +664,7 @@ def main():
                    'after_frame': after_frame.sha256,
                    'action_frame_changed': after_frame.sha256 != pre_action.sha256,
                    'tab_id': tab_id, 'focused_tab_id': focused_tab_id,
+                   'focused_tab_url': target_info['url'],
                    'focused_fixture_frame_sha256': headed.sha256,
                    'after_url': after.url, 'origin': origin,
                    'ledger': ledger, 'submissions': Site.submissions,
