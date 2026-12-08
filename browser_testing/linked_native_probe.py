@@ -82,6 +82,7 @@ document.addEventListener('pointerdown', event => {
   }
   recordReceipt({type: 'pointerdown', phase: inputPhase});
 });
+document.addEventListener('contextmenu', event => event.preventDefault());
 document.addEventListener('keydown', () => recordReceipt({type: 'keydown', phase: inputPhase}));
 </script></body></html>''')
         elif self.path == '/confirmation':
