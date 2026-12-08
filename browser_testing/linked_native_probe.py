@@ -530,7 +530,8 @@ def main():
         passive_keys = (BASE / 'xev.log').read_text().count('KeyPress event')
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '3'], env=env, check=True, timeout=3)
+        subprocess.run(['/usr/bin/xdotool', 'click', '--window', window_id, '3'],
+                       env=env, check=True, timeout=3)
         positive_phase_deadline = time.monotonic() + 3
         while time.monotonic() < positive_phase_deadline and not any(
             event.get('type') == 'barrier' and event.get('phase') == 'positive-control'
@@ -570,7 +571,7 @@ def main():
         Site.control_events.clear()
         subprocess.run(['/usr/bin/xdotool', 'mousemove', '--sync', '700', '500'],
                        env=env, check=True, timeout=3)
-        subprocess.run(['/usr/bin/xdotool', 'click', '1'],
+        subprocess.run(['/usr/bin/xdotool', 'click', '--window', window_id, '1'],
                        env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'key', 'a'], env=env, check=True, timeout=3)
         positive_deadline = time.monotonic() + 3
