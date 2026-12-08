@@ -10,6 +10,7 @@ import tempfile
 import time
 import traceback
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -48,7 +49,7 @@ class CustodyTests(unittest.TestCase):
         self.addCleanup(network.stop)
 
     def states(self) -> list[str]:
-        with sqlite3.connect(self.directory / GATE) as db:
+        with closing(sqlite3.connect(self.directory / GATE)) as db, db:
             return [
                 row[0]
                 for row in db.execute("SELECT state FROM attempts ORDER BY rowid")
@@ -213,7 +214,7 @@ class CustodyTests(unittest.TestCase):
         with self.assertRaises(Denied):
             self.peer.keys(self.root / "missing", self.digest)
         self.assertEqual(set(self.root.iterdir()), before)
-        with sqlite3.connect(self.directory / GATE) as db:
+        with closing(sqlite3.connect(self.directory / GATE)) as db, db:
             db.execute("CREATE TABLE unexpected (a TEXT)")
         with self.assertRaises(Denied):
             self.peer.keys(self.directory, self.digest)
@@ -239,7 +240,7 @@ class CustodyTests(unittest.TestCase):
         self.assertEqual(self.peer.tokens, 0)
 
     def test_registry_mutation_is_not_authority(self) -> None:
-        with sqlite3.connect(self.directory / GATE) as db:
+        with closing(sqlite3.connect(self.directory / GATE)) as db, db:
             other = replace(self.m, path=("other",))
             db.execute(
                 "UPDATE registry SET config=?,key_id=?",
@@ -281,7 +282,7 @@ class CustodyTests(unittest.TestCase):
             self.assertEqual(peer.calls, [])
             with keys.acquire(STORE_ID, operation("fresh"), None):
                 pass
-            with sqlite3.connect(folder / GATE) as db:
+            with closing(sqlite3.connect(folder / GATE)) as db, db:
                 self.assertEqual(
                     db.execute("SELECT state FROM attempts ORDER BY rowid").fetchall(),
                     [("abandoned",), ("released",)],

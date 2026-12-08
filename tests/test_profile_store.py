@@ -10,6 +10,7 @@ import tempfile
 import time
 import traceback
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -44,7 +45,7 @@ class ProfileStoreTests(unittest.TestCase):
         self.addCleanup(self.network.stop)
 
     def rows(self, table: str) -> list[tuple[object, ...]]:
-        with sqlite3.connect(self.directory / FILENAME) as db:
+        with closing(sqlite3.connect(self.directory / FILENAME)) as db, db:
             return db.execute("SELECT * FROM " + table).fetchall()
 
     def run_action(
@@ -153,7 +154,7 @@ class ProfileStoreTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 reference = "checkpoint-" + mutation
                 self.run_action("save", reference)
-                with sqlite3.connect(self.directory / FILENAME) as db:
+                with closing(sqlite3.connect(self.directory / FILENAME)) as db, db:
                     if mutation == "ciphertext":
                         db.execute(
                             "UPDATE checkpoints SET ciphertext=? WHERE reference=?",
@@ -326,7 +327,7 @@ class ProfileStoreTests(unittest.TestCase):
 
     def test_schema_path_and_permissions_reject_without_callbacks(self) -> None:
         self.store.close()
-        with sqlite3.connect(self.directory / FILENAME) as db:
+        with closing(sqlite3.connect(self.directory / FILENAME)) as db, db:
             db.execute("CREATE TABLE foreign_table (value TEXT)")
         original = (self.directory / FILENAME).read_bytes()
         with self.assertRaises(Denied):
@@ -597,7 +598,7 @@ with patch.object(socket.socket,'connect',side_effect=AssertionError('network fo
         self.run_action("save")
         account = replace(BASE, binding=replace(BASE.binding, account="other-account"))
         self.run_action("save", "other-checkpoint", target=account)
-        with sqlite3.connect(self.directory / FILENAME) as db:
+        with closing(sqlite3.connect(self.directory / FILENAME)) as db, db:
             profile = db.execute(
                 "SELECT profile FROM checkpoints WHERE reference='other-checkpoint'"
             ).fetchone()[0]
@@ -637,7 +638,7 @@ with patch.object(socket.socket,'connect',side_effect=AssertionError('network fo
         self,
     ) -> None:
         self.run_action("save")
-        with sqlite3.connect(self.directory / FILENAME) as db:
+        with closing(sqlite3.connect(self.directory / FILENAME)) as db, db:
             db.execute(
                 "UPDATE checkpoints SET ciphertext=?", (b"corrupted-ciphertext",)
             )

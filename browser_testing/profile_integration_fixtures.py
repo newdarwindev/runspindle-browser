@@ -8,7 +8,7 @@ import os
 import socket
 import sqlite3
 import sys
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from pathlib import Path
 from typing import Callable, Iterator, cast
@@ -90,8 +90,11 @@ class Fixture:
             self.ciphertext.mkdir(mode=0o700)
             bootstrap = Store(self.ciphertext)
             bootstrap.close()
-        with sqlite3.connect(
-            (self.ciphertext / "profiles.sqlite3").as_uri() + "?mode=ro", uri=True
+        with closing(
+            sqlite3.connect(
+                (self.ciphertext / "profiles.sqlite3").as_uri() + "?mode=ro",
+                uri=True,
+            )
         ) as db:
             self.store_id = db.execute("SELECT store_id FROM metadata").fetchone()[0]
         self.mapping = mapping(self.store_id)
