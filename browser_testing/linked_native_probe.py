@@ -510,6 +510,8 @@ def main():
             env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
             stderr=subprocess.STDOUT, start_new_session=True)
         time.sleep(0.2)
+        subprocess.run(['/usr/bin/xdotool', 'windowraise', window_id],
+                       env=env, check=True, timeout=3)
         subprocess.run(['/usr/bin/xdotool', 'windowfocus', '--sync', window_id],
                        env=env, check=True, timeout=3)
         focused = subprocess.check_output(
