@@ -366,6 +366,20 @@ def main():
             raise RuntimeError('initial fixture button not observed')
         ref = buttons[0]['ref']
         time.sleep(0.3)
+        subprocess.run(
+            ['/test-deps/pinchtab', '--server', 'http://127.0.0.1:9867', 'tab', tab_id],
+            env=env, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, check=True, timeout=5,
+        )
+        focused_tabs = api('/tabs')
+        tab_rows = focused_tabs.get('tabs') if isinstance(focused_tabs, dict) else None
+        if (not isinstance(tab_rows, list) or not tab_rows
+                or not isinstance(tab_rows[0], dict)
+                or tab_rows[0].get('id') != tab_id
+                or tab_rows[0].get('url') != origin + '/'):
+            raise RuntimeError('focused PinchTab tab readback disagrees')
+        focused_tab_id = tab_rows[0]['id']
+        time.sleep(0.2)
         headed = viewer.snapshot(view_scope=lambda: contextlib.nullcontext(True))
         chromium = []
         fixture_profile_marker = f'--user-data-dir={BASE}/state/profiles/{profile["id"]}'
@@ -470,6 +484,8 @@ def main():
         _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
             Site.control_events)
         details.update({'focused_window_id': focused, 'observed_window_id': window_id,
+                        'focused_tab_id': focused_tab_id,
+                        'focused_fixture_frame_sha256': headed.sha256,
                         'fixture_window_inventory': windows_by_pid,
                         'fixture_process_count': len(fixture_pids),
                         'initial_passive_pointer': [before_pointer, after_view, after_full],
@@ -634,6 +650,8 @@ def main():
                    'pre_action_frame': pre_action.sha256,
                    'after_frame': after_frame.sha256,
                    'action_frame_changed': after_frame.sha256 != pre_action.sha256,
+                   'tab_id': tab_id, 'focused_tab_id': focused_tab_id,
+                   'focused_fixture_frame_sha256': headed.sha256,
                    'after_url': after.url, 'origin': origin,
                    'ledger': ledger, 'submissions': Site.submissions,
                    'passive_pointer': [before_pointer, after_view, after_full],
