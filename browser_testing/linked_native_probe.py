@@ -23,6 +23,7 @@ import threading
 import time
 import urllib.error
 import urllib.request
+import urllib.parse
 
 sys.path.insert(0, '/source')
 from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive
@@ -183,6 +184,45 @@ def port_accepting(port):
     if result == errno.ECONNREFUSED:
         return False
     raise OSError(result, 'listener probe outcome is indeterminate')
+
+def process_owns_tcp_listener(pid, port):
+    if type(pid) is not int or pid < 1 or type(port) is not int or not 1 <= port <= 65535:
+        return False
+    try:
+        process = Path(f'/proc/{pid}')
+        socket_inodes = set()
+        for descriptor in (process / 'fd').iterdir():
+            try:
+                target = os.readlink(descriptor)
+            except FileNotFoundError:
+                continue
+            if target.startswith('socket:[') and target.endswith(']'):
+                socket_inodes.add(target[8:-1])
+        listeners = set()
+        for line in Path('/proc/self/net/tcp').read_text().splitlines()[1:]:
+            fields = line.split()
+            if (fields[1] == f'0100007F:{port:04X}' and fields[3] == '0A'
+                    and fields[9] in socket_inodes):
+                listeners.add(fields[9])
+        return len(listeners) == 1
+    except (FileNotFoundError, PermissionError, OSError, IndexError):
+        return False
+
+def browser_websocket_url(port):
+    request = urllib.request.Request(f'http://127.0.0.1:{port}/json/version')
+    with urllib.request.urlopen(request, timeout=2) as response:
+        payload = json.loads(response.read(65536))
+    url = payload.get('webSocketDebuggerUrl') if isinstance(payload, dict) else None
+    try:
+        parsed = urllib.parse.urlsplit(url) if isinstance(url, str) else None
+        parsed_port = parsed.port if parsed is not None else None
+    except ValueError:
+        parsed = None
+        parsed_port = None
+    if (parsed is None or parsed.scheme != 'ws' or parsed.hostname != '127.0.0.1'
+            or parsed_port != port or not parsed.path.startswith('/devtools/browser/')):
+        raise RuntimeError('Chromium debugger endpoint readback disagrees')
+    return url
 
 def positive_controls_pass(events, key_events):
     return (type(events) is int and events >= 1
@@ -397,19 +437,11 @@ def main():
         if len(fixture_processes) != 1:
             raise RuntimeError('fixture Chromium process is ambiguous')
         debug_port = fixture_processes[0]['debug_port']
-        active_port = BASE / 'state' / 'profiles' / profile['id'] / 'DevToolsActivePort'
-        if not active_port.is_file():
-            details['debug_binding_diagnostic'] = {
-                'process_args': fixture_processes[0]['debug_args'],
-                'state_devtools_files': sorted(str(path.relative_to(BASE)) for path in
-                                               (BASE / 'state').rglob('DevToolsActivePort')),
-            }
-        active_values = active_port.read_text().splitlines()
         if (not isinstance(debug_port, str) or not debug_port.isdigit()
-                or len(active_values) != 2 or active_values[0] != debug_port
-                or not active_values[1].startswith('/devtools/browser/')):
-            raise RuntimeError('fixture Chromium debugger binding disagrees')
-        cdp = DevTools(f'ws://127.0.0.1:{debug_port}{active_values[1]}')
+                or not process_owns_tcp_listener(fixture_processes[0]['pid'], int(debug_port))):
+            raise RuntimeError('fixture Chromium debugger listener binding disagrees')
+        debugger_url = browser_websocket_url(int(debug_port))
+        cdp = DevTools(debugger_url)
         try:
             cdp.call('Target.activateTarget', {'targetId': tab_id})
             target_info = cdp.call('Target.getTargetInfo', {'targetId': tab_id}).get('targetInfo')

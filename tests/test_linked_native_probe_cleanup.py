@@ -8,11 +8,48 @@ import sys
 import time
 import unittest
 from unittest.mock import patch
+import json
+import socket
 
 from browser_testing import linked_native_probe as probe
 
 
 class LinkedNativeProbeChecks(unittest.TestCase):
+    def test_debugger_listener_must_belong_to_exact_process(self):
+        listener = socket.socket()
+        listener.bind(('127.0.0.1', 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+        self.assertTrue(probe.process_owns_tcp_listener(os.getpid(), listener.getsockname()[1]))
+        self.assertFalse(probe.process_owns_tcp_listener(1, listener.getsockname()[1]))
+
+    def test_browser_websocket_readback_is_loopback_and_port_bound(self):
+        port = 9871
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+            def read(self, _limit):
+                return json.dumps({'webSocketDebuggerUrl':
+                                   f'ws://127.0.0.1:{port}/devtools/browser/exact'}).encode()
+
+        with patch.object(probe.urllib.request, 'urlopen', return_value=Response()):
+            self.assertEqual(probe.browser_websocket_url(port),
+                             f'ws://127.0.0.1:{port}/devtools/browser/exact')
+
+        class ForeignResponse(Response):
+            def read(self, _limit):
+                return json.dumps({'webSocketDebuggerUrl':
+                                   f'ws://127.0.0.2:{port}/devtools/browser/foreign'}).encode()
+
+        with patch.object(probe.urllib.request, 'urlopen', return_value=ForeignResponse()):
+            with self.assertRaises(RuntimeError):
+                probe.browser_websocket_url(port)
+
     def test_positive_control_counts_reject_zero_and_json_booleans(self):
         self.assertTrue(probe.positive_controls_pass(1, 1))
         self.assertFalse(probe.positive_controls_pass(0, 1))
