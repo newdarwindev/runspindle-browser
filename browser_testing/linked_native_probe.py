@@ -505,7 +505,7 @@ def main():
         watcher_log = (BASE / 'xev.log').open('xb')
         watcher = subprocess.Popen(
             ['/usr/bin/stdbuf', '-oL', '/usr/bin/xev', '-id', window_id,
-             '-event', 'mouse', '-event', 'keyboard'],
+             '-event', 'mouse', '-event', 'button', '-event', 'keyboard'],
             env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
             stderr=subprocess.STDOUT, start_new_session=True)
         time.sleep(0.2)
