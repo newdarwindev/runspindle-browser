@@ -73,6 +73,8 @@ function recordReceipt(receipt) {
 for (const type of ['pointerdown', 'keydown']) {
   document.addEventListener(type, event => {
     if (type === 'keydown' && ['F5', 'F6', 'F7'].includes(event.code)) {
+      event.preventDefault();
+      event.stopPropagation();
       inputPhase = ({F5: 'positive-control', F6: 'passive', F7: 'post-passive'})[event.code];
       recordReceipt({type: 'barrier', phase: inputPhase});
       return;
@@ -437,6 +439,12 @@ def main():
             time.sleep(0.02)
         _, _, initial_passive_page_events, positive_barrier = summarize_control_receipts(
             Site.control_events)
+        details.update({'focused_window_id': focused, 'observed_window_id': window_id,
+                        'initial_passive_pointer': [before_pointer, after_view, after_full],
+                        'initial_passive_x_events': passive_events,
+                        'initial_passive_key_events': passive_keys,
+                        'initial_passive_page_events': initial_passive_page_events,
+                        'positive_phase_barrier': positive_barrier})
         if (before_pointer != [1, 1] or after_view != before_pointer
                 or after_full != before_pointer or passive_events or passive_keys
                 or not positive_barrier or initial_passive_page_events or Site.submissions):
