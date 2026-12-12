@@ -10,7 +10,6 @@
     "source_commit": "7434d5a0422bb169ea5be17b45657679a82e4791",
     "working_tree_clean_after": true,
     "command": "TMPDIR=/srv/builds/cargo python3 -B tools/run_isolated_account_e2e.py --bao /srv/builds/runspindle-quality/native-browser-20261207/openbao-v2.7.2/bao --chromium /usr/lib/chromium/chromium --certutil /srv/builds/cargo/certutil-candidate-20261208/nss-3.132/usr/bin/certutil",
-    "launcher_sha256": "c88dd4f291e9ba73c1f5ae1601f192a26cc14a394b6ccb2662be27b8ad30823b",
     "isolation": [
       "bubblewrap network namespace",
       "bubblewrap PID namespace",
