@@ -17,8 +17,7 @@
       "private tmpfs for fixture data",
       "read-only host source and tool mounts",
       "cleared child environment"
-    ],
-    "launcher_sha256": "c88dd4f291e9ba73c1f5ae1601f192a26cc14a394b6ccb2662be27b8ad30823b"
+    ]
   },
   "dependencies": {
     "openbao": {
