@@ -191,6 +191,9 @@ class AccountSite:
         self.attempts: set[str] = set()
         self.attempt_lock = threading.Lock()
         self.actions: dict[str, str] = {}
+        self.action_lock = threading.Lock()
+        self.approved_action: tuple[str, str] | None = None
+        self.action_effects = 0
         self.login_attempts = 0
         site = self
 
@@ -265,16 +268,9 @@ class AccountSite:
                 elif self.path.startswith("/readback?operation="):
                     operation = self.path.split("=", 1)[1]
                     user = self.user()
-                    self.send(
-                        200,
-                        json.dumps(
-                            {
-                                "confirmed": bool(
-                                    user and site.actions.get(operation) == user
-                                )
-                            }
-                        ).encode(),
-                    )
+                    with site.action_lock:
+                        confirmed = bool(user and site.actions.get(operation) == user)
+                    self.send(200, json.dumps({"confirmed": confirmed}).encode())
                 else:
                     self.send(404)
 
@@ -336,8 +332,18 @@ class AccountSite:
                             raise RuntimeError("isolated account fixture unavailable")
                         operation = values["operation"][0]
                         require(0 < len(operation) <= 128)
-                        old = site.actions.setdefault(operation, user)
-                        require(old == self.user())
+                        with site.action_lock:
+                            allowed = (
+                                site.approved_action == (user, operation)
+                                and operation not in site.actions
+                            )
+                            if allowed:
+                                site.approved_action = None
+                                site.actions[operation] = user
+                                site.action_effects += 1
+                        if not allowed:
+                            self.send(403)
+                            return
                         self.send(200, b"accepted")
                     else:
                         self.send(404)
@@ -362,6 +368,12 @@ class AccountSite:
         context.load_cert_chain(certificate, key)
         self.server.socket = context.wrap_socket(self.server.socket, server_side=True)
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
+
+    def approve_action(self, user: str, operation: str) -> None:
+        with self.action_lock:
+            require(user in self.accounts and self.approved_action is None)
+            require(0 < len(operation) <= 128 and operation not in self.actions)
+            self.approved_action = (user, operation)
 
     def __enter__(self) -> AccountSite:
         self.thread.start()
