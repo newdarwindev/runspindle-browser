@@ -115,7 +115,8 @@ class QualificationProcessCleanup(unittest.TestCase):
         path = pathlib.Path(f"/proc/{pid}/stat")
         try:
             return path.read_text().split()[2] != "Z"
-        except FileNotFoundError:
+        except (FileNotFoundError, ProcessLookupError):
+            # A process can be reaped between opening its stat file and reading it.
             return False
 
     @staticmethod
@@ -126,6 +127,15 @@ class QualificationProcessCleanup(unittest.TestCase):
                 return int(path.read_text())
             time.sleep(0.02)
         raise AssertionError("owned fixture child did not start")
+
+    def test_exit_during_stat_read_is_distinct_from_denied_access(self) -> None:
+        pid = os.getpid()
+        self.assertTrue(self.alive(pid))
+        with patch.object(pathlib.Path, "read_text", side_effect=ProcessLookupError):
+            self.assertFalse(self.alive(pid))
+        with patch.object(pathlib.Path, "read_text", side_effect=PermissionError):
+            with self.assertRaises(PermissionError):
+                self.alive(pid)
 
     def test_exited_leader_cannot_leave_descendant_holding_output(self) -> None:
         with tempfile.TemporaryDirectory() as temp:
