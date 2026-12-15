@@ -153,9 +153,9 @@ This verifies the repository launcher manually. It does not register/admit a
 runner, execute a GitHub Actions job, qualify production authority or migrate
 legacy state. Actual Actions verification remains outstanding.
 
-## Current manual Strix execution (2026-12-08)
+## Earlier manual Strix execution (2026-12-08)
 
-The current clean `origin/main` source at `7434d5a0` passed the repository
+The clean `origin/main` source at `7434d5a0` passed the repository
 launcher with the exact OpenBao 2.7.2, Chromium 156.0.8078.47, certutil and
 bubblewrap pins. The normal and optimized workers each passed both full-flow
 cases with no skips, failures, errors or private-output canary. The run used
@@ -163,8 +163,28 @@ bubblewrap network and PID namespaces, read-only source and tool mounts, and
 private tmpfs fixture storage. The temporary launcher staging was removed and
 no worker process remained after exit.
 
-The current receipt is `account-strix-evidence-20261208.json`. The offline
+The receipt for that run is `account-strix-evidence-20261208.json`. The offline
 authority suites also passed 49 tests in normal and optimized Python, including
 wrong-account/origin, missing or expired grant, revocation, and zero-effect
 checks. Production authority and GitHub Actions admission remain unqualified;
 this Browser result does not qualify invoice/Core composition or Slack delivery.
+
+## Separate approval for a site action (2026-12-15)
+
+The December 8 run verified a protected action after an authorized login.
+Its receipt describes the action as separately authorized. At that revision
+the site checked only the authenticated account and the operation identifier.
+Use the [December 15 receipt](account-action-evidence-20261215.json) for the
+separate approval check.
+
+On `3c9c0b4bd31ac75dc2471f127a483df48b1d2e7b`, the clean browser logs in,
+then the site denies the action. Independent readback confirms zero effects.
+The test grants exactly one action to that account. The site denies a different
+operation, accepts the approved one and rejects a repeat. The readback and
+the site counter agree that the action took effect once.
+
+The unchanged launcher ran both Chromium and OpenBao cases in normal and
+optimized Python on Strix. Both modes passed with zero skips and no output
+canary. The worker and tool staging were gone after exit. This decision belongs
+to the synthetic site. Production authorization and composed invoice delivery
+remain unverified.
