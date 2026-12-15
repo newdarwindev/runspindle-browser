@@ -304,11 +304,41 @@ class AccountE2E(unittest.TestCase):
             )
             self.assertEqual(resolver.resolve_and_inject(authority.ticket), "injected")
             second.submit("private")
-            result = second.request("/action", {"operation": "fixture-action"})
+            self.assertEqual(identity(second)[0], USER)
+
+            # The site must require a separate decision for this exact action.
+            operation = "fixture-action"
+            denied = second.request("/action", {"operation": operation})
+            self.assertEqual(denied[0], 403)
+            with self.site.action_lock:
+                self.assertEqual(self.site.actions, {})
+                self.assertEqual(self.site.action_effects, 0)
+            before = second.request("/readback?operation=" + operation)
+            self.assertEqual(before[0], 200)
+            self.assertIs(json.loads(before[1])["confirmed"], False)
+
+            self.site.approve_action(USER, operation)
+            other = second.request("/action", {"operation": operation + "-other"})
+            self.assertEqual(other[0], 403)
+            with self.site.action_lock:
+                self.assertEqual(self.site.actions, {})
+                self.assertEqual(self.site.action_effects, 0)
+            result = second.request("/action", {"operation": operation})
             self.assertEqual(result[0], 200)
-            readback = second.request("/readback?operation=fixture-action")
-            self.assertTrue(json.loads(readback[1])["confirmed"])
-            self.assertEqual(self.site.actions, {"fixture-action": USER})
+            readback = second.request("/readback?operation=" + operation)
+            self.assertEqual(readback[0], 200)
+            self.assertIs(json.loads(readback[1])["confirmed"], True)
+            with self.site.action_lock:
+                self.assertEqual(self.site.actions, {operation: USER})
+                self.assertIsNone(self.site.approved_action)
+                self.assertEqual(self.site.action_effects, 1)
+            replay = second.request("/action", {"operation": operation})
+            self.assertEqual(replay[0], 403)
+            after = second.request("/readback?operation=" + operation)
+            self.assertEqual(after[0], 200)
+            self.assertIs(json.loads(after[1])["confirmed"], True)
+            with self.site.action_lock:
+                self.assertEqual(self.site.action_effects, 1)
             self.assertEqual(self.site.login_attempts, 2)
             self.assertEqual(self.posts, 1)
 
