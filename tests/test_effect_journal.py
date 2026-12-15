@@ -44,6 +44,26 @@ finally: journal.close()
 
 
 class EffectJournalTests(unittest.TestCase):
+    def test_fixture_closes_each_sqlite_connection_after_commit(self) -> None:
+        connected: list[sqlite3.Connection] = []
+        real_connect = sqlite3.connect
+
+        def record_connect(path: str | Path) -> sqlite3.Connection:
+            db = real_connect(path)
+            connected.append(db)
+            self.addCleanup(db.close)
+            return db
+
+        with patch("browser_testing.effect_site.sqlite3.connect", side_effect=record_connect):
+            site = Site(Path(self.tmp.name) / "lifetime.sqlite")
+            site.submit(BINDING, PAYLOAD)
+            self.assertEqual(site.observe(BINDING, DIGEST).outcome, "confirmed")
+            self.assertEqual(site.effects(), 1)
+        self.assertEqual(len(connected), 4)
+        for db in connected:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
