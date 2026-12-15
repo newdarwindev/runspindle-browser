@@ -11,12 +11,12 @@ import hashlib
 import http.client
 import json
 import os
-from pathlib import Path
 import re
 import time
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
-from typing import Callable
+from pathlib import Path
+from typing import Callable, cast
 from urllib.parse import urlsplit
 
 from browser_runtime.credentials import Target
@@ -41,16 +41,21 @@ def _id(value: str) -> str:
 
 
 def _origin(value: str) -> str:
-    if (type(value) is not str or any(c.isspace() or ord(c) < 32 or ord(c) == 127
-                                       for c in value)):
+    if type(value) is not str or any(
+        c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value
+    ):
         raise NativeDenied("native binding denied")
     try:
         parsed = urlsplit(value)
         parsed.port
     except ValueError:
         raise NativeDenied("native binding denied") from None
-    if (parsed.scheme != "https" or not parsed.hostname
-            or parsed.username is not None or parsed.password is not None):
+    if (
+        parsed.scheme != "https"
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+    ):
         raise NativeDenied("native binding denied")
     return parsed.scheme + "://" + parsed.netloc
 
@@ -78,36 +83,58 @@ class PinchTabServerBinding:
     listener_inode: str
 
     @classmethod
-    def attest(cls, *, pid: int, host: str, port: int,
-               executable_sha256: str) -> PinchTabServerBinding:
+    def attest(
+        cls, *, pid: int, host: str, port: int, executable_sha256: str
+    ) -> PinchTabServerBinding:
         binding = cls(pid, host, port, executable_sha256, "", "")
         starttime, inode = binding._inspect()
         return cls(pid, host, port, executable_sha256, starttime, inode)
 
     def _inspect(self) -> tuple[str, str]:
         try:
-            if (type(self.pid) is not int or self.pid < 1 or self.host not in ("127.0.0.1", "::1")
-                    or type(self.port) is not int or not 1 <= self.port <= 65535
-                    or len(self.executable_sha256) != 64
-                    or any(c not in "0123456789abcdef" for c in self.executable_sha256)):
+            if (
+                type(self.pid) is not int
+                or self.pid < 1
+                or self.host not in ("127.0.0.1", "::1")
+                or type(self.port) is not int
+                or not 1 <= self.port <= 65535
+                or len(self.executable_sha256) != 64
+                or any(c not in "0123456789abcdef" for c in self.executable_sha256)
+            ):
                 raise ValueError
             base = Path(f"/proc/{self.pid}")
             if os.stat(base / "ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
                 raise ValueError
             starttime = (base / "stat").read_text().rsplit(") ", 1)[1].split()[19]
-            args = [part.decode("utf-8") for part in
-                    (base / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")]
-            if (len(args) < 2 or args[1] != "server" or "--bind" not in args
-                    or args[args.index("--bind") + 1] != self.host
-                    or "--port" not in args
-                    or args[args.index("--port") + 1] != str(self.port)):
+            args = [
+                part.decode("utf-8")
+                for part in (base / "cmdline").read_bytes().rstrip(b"\0").split(b"\0")
+            ]
+            if (
+                len(args) < 2
+                or args[1] != "server"
+                or "--bind" not in args
+                or args[args.index("--bind") + 1] != self.host
+                or "--port" not in args
+                or args[args.index("--port") + 1] != str(self.port)
+            ):
                 raise ValueError
             with (base / "exe").open("rb") as executable:
-                if hashlib.file_digest(executable, "sha256").hexdigest() != self.executable_sha256:
+                if (
+                    hashlib.file_digest(executable, "sha256").hexdigest()
+                    != self.executable_sha256
+                ):
                     raise ValueError
-            local = ("0100007F" if self.host == "127.0.0.1"
-                     else "00000000000000000000000001000000")
-            table = "/proc/self/net/tcp" if self.host == "127.0.0.1" else "/proc/self/net/tcp6"
+            local = (
+                "0100007F"
+                if self.host == "127.0.0.1"
+                else "00000000000000000000000001000000"
+            )
+            table = (
+                "/proc/self/net/tcp"
+                if self.host == "127.0.0.1"
+                else "/proc/self/net/tcp6"
+            )
             listeners = set()
             for line in Path(table).read_text().splitlines()[1:]:
                 parts = line.split()
@@ -134,18 +161,32 @@ class PinchTabNative:
     """Talk only to one preselected instance, tab and trusted Target origin."""
 
     def __init__(
-        self, *, host: str, port: int, token: str, instance_id: str,
-        profile_id: str, tab_id: str, expected_origin: str,
-        server_binding: PinchTabServerBinding, timeout: float = 2.0,
+        self,
+        *,
+        host: str,
+        port: int,
+        token: str,
+        instance_id: str,
+        profile_id: str,
+        tab_id: str,
+        expected_origin: str,
+        server_binding: PinchTabServerBinding,
+        timeout: float = 2.0,
     ) -> None:
-        if host not in ("127.0.0.1", "::1") or type(port) is not int or not 1 <= port <= 65535:
+        if (
+            host not in ("127.0.0.1", "::1")
+            or type(port) is not int
+            or not 1 <= port <= 65535
+        ):
             raise NativeDenied("native endpoint denied")
         if type(token) is not str or not token or "\r" in token or "\n" in token:
             raise NativeDenied("native token denied")
         if type(timeout) not in (int, float) or not 0 < timeout <= 10:
             raise NativeDenied("native timeout denied")
-        if (type(server_binding) is not PinchTabServerBinding
-                or (server_binding.host, server_binding.port) != (host, port)):
+        if type(server_binding) is not PinchTabServerBinding or (
+            server_binding.host,
+            server_binding.port,
+        ) != (host, port):
             raise NativeDenied("native server policy denied")
         self._host, self._port, self._token = host, port, token
         self._server_binding = server_binding
@@ -164,7 +205,8 @@ class PinchTabNative:
         try:
             target.validate()
             matched = (
-                target.native_session == f"pinchtab-{self._server_binding.pid}-{self._server_binding.starttime}"
+                target.native_session
+                == f"pinchtab-{self._server_binding.pid}-{self._server_binding.starttime}"
                 and target.binding.browser == self.instance_id
                 and target.binding.tab == self.tab_id
                 and target.frame == self.tab_id
@@ -177,12 +219,21 @@ class PinchTabNative:
             raise NativeDenied("native action denied")
 
     def _request(
-        self, method: str, route: str, body: dict[str, object] | None = None,
-        *, expected_tab: str | None = None, require_tab_header: bool = False,
+        self,
+        method: str,
+        route: str,
+        body: dict[str, object] | None = None,
+        *,
+        expected_tab: str | None = None,
+        require_tab_header: bool = False,
     ) -> bytes:
         self._server_binding.verify()
-        connection = http.client.HTTPConnection(self._host, self._port, timeout=self._timeout)
-        payload = None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        connection = http.client.HTTPConnection(
+            self._host, self._port, timeout=self._timeout
+        )
+        payload = (
+            None if body is None else json.dumps(body, separators=(",", ":")).encode()
+        )
         try:
             # Bind the socket before the final process/listener check. If the
             # listener was replaced between the first check and connect, deny
@@ -191,16 +242,23 @@ class PinchTabNative:
             connection.connect()
             self._server_binding.verify()
             connection.request(
-                method, route, body=payload,
-                headers={"Authorization": "Bearer " + self._token,
-                         "Content-Type": "application/json"},
+                method,
+                route,
+                body=payload,
+                headers={
+                    "Authorization": "Bearer " + self._token,
+                    "Content-Type": "application/json",
+                },
             )
             response = connection.getresponse()
             raw = response.read(_MAX_BODY + 1)
             if len(raw) > _MAX_BODY:
                 raise NativeDenied("native response denied")
-            if (method == "GET" and route == f"/tabs/{self.tab_id}/snapshot"
-                    and response.status == 500):
+            if (
+                method == "GET"
+                and route == f"/tabs/{self.tab_id}/snapshot"
+                and response.status == 500
+            ):
                 # During an action-triggered navigation, PinchTab can report
                 # a transient CDP context loss for this read-only snapshot.
                 # action() retries only its post-action readback, never POST.
@@ -209,8 +267,9 @@ class PinchTabNative:
                 raise NativeDenied("native response denied")
             resolved_tab = response.getheader("X-PinchTab-Tab-Id")
             if expected_tab is not None and (
-                    (require_tab_header and resolved_tab is None)
-                    or (resolved_tab is not None and resolved_tab != expected_tab)):
+                (require_tab_header and resolved_tab is None)
+                or (resolved_tab is not None and resolved_tab != expected_tab)
+            ):
                 raise NativeDenied("native binding denied")
             self._server_binding.verify()
             return raw
@@ -220,11 +279,17 @@ class PinchTabNative:
             connection.close()
 
     def _json(
-        self, method: str, route: str, body: dict[str, object] | None = None,
-        *, expected_tab: str | None = None,
+        self,
+        method: str,
+        route: str,
+        body: dict[str, object] | None = None,
+        *,
+        expected_tab: str | None = None,
     ) -> object:
         try:
-            result = json.loads(self._request(method, route, body, expected_tab=expected_tab))
+            result = json.loads(
+                self._request(method, route, body, expected_tab=expected_tab)
+            )
             if type(result) in (dict, list):
                 return result
         except (UnicodeError, ValueError):
@@ -237,7 +302,9 @@ class PinchTabNative:
         if type(instance) is not dict:
             raise NativeDenied("native response denied")
         if (instance.get("id"), instance.get("profileId"), instance.get("status")) != (
-            self.instance_id, self.profile_id, "running"
+            self.instance_id,
+            self.profile_id,
+            "running",
         ):
             raise NativeDenied("native binding denied")
         # The orchestrator caches this route unless fresh=1 is requested.
@@ -246,21 +313,34 @@ class PinchTabNative:
         if type(tabs) is not list:
             raise NativeDenied("native binding denied")
         tab_ids = [tab.get("id", tab.get("tabId")) for tab in tabs if type(tab) is dict]
-        if (len(tab_ids) != len(tabs)
-                or any(type(tab_id) is not str or not _ID.fullmatch(tab_id)
-                       for tab_id in tab_ids)
-                or len(tab_ids) != len(set(tab_ids))):
+        if (
+            len(tab_ids) != len(tabs)
+            or any(
+                type(tab_id) is not str or not _ID.fullmatch(tab_id)
+                for tab_id in tab_ids
+            )
+            or len(tab_ids) != len(set(tab_ids))
+        ):
             raise NativeDenied("native binding denied")
-        matches = [tab for tab in tabs if type(tab) is dict and tab.get("id", tab.get("tabId")) == self.tab_id]
-        if (len(matches) != 1 or matches[0].get("instanceId") != self.instance_id
-                or type(matches[0].get("url")) is not str):
+        matches = [
+            tab
+            for tab in tabs
+            if type(tab) is dict and tab.get("id", tab.get("tabId")) == self.tab_id
+        ]
+        if (
+            len(matches) != 1
+            or matches[0].get("instanceId") != self.instance_id
+            or type(matches[0].get("url")) is not str
+        ):
             raise NativeDenied("native binding denied")
         url = matches[0]["url"]
         if _origin(url) != self.expected_origin:
             raise NativeDenied("native binding denied")
         snapshot = self._request(
-            "GET", f"/tabs/{self.tab_id}/snapshot",
-            expected_tab=self.tab_id, require_tab_header=True,
+            "GET",
+            f"/tabs/{self.tab_id}/snapshot",
+            expected_tab=self.tab_id,
+            require_tab_header=True,
         )
         try:
             document = json.loads(snapshot)
@@ -272,23 +352,37 @@ class PinchTabNative:
             raise _TransientNavigation("native snapshot denied")
         nodes = document.get("nodes")
         token = document.get("vocabularyToken")
-        if (type(nodes) is not list or type(document.get("count")) is not int
-                or document["count"] != len(nodes) or document.get("truncated") is True
-                or type(token) is not str or re.fullmatch(r"ep_[A-Z2-7]{20}", token) is None
-                or any(type(node) is not dict for node in nodes)):
+        if (
+            type(nodes) is not list
+            or type(document.get("count")) is not int
+            or document["count"] != len(nodes)
+            or document.get("truncated") is True
+            or type(token) is not str
+            or re.fullmatch(r"ep_[A-Z2-7]{20}", token) is None
+            or any(type(node) is not dict for node in nodes)
+        ):
             raise NativeDenied("native snapshot denied")
         refs = [node.get("ref") for node in nodes if node.get("ref") is not None]
-        if (len(refs) != len(set(refs)) or any(
-                type(ref) is not str or not re.fullmatch(r"e[0-9]{1,8}", ref)
-                for ref in refs)):
+        if len(refs) != len(set(refs)) or any(
+            type(ref) is not str or not re.fullmatch(r"e[0-9]{1,8}", ref)
+            for ref in refs
+        ):
             raise NativeDenied("native snapshot denied")
         return TabObservation(
-            self.instance_id, self.tab_id, url, hashlib.sha256(snapshot).hexdigest(),
-            token, frozenset(refs), frozenset(tab_ids),
+            self.instance_id,
+            self.tab_id,
+            url,
+            hashlib.sha256(snapshot).hexdigest(),
+            token,
+            frozenset(refs),
+            frozenset(cast(list[str], tab_ids)),
         )
 
     def action(
-        self, *, kind: str, ref: str,
+        self,
+        *,
+        kind: str,
+        ref: str,
         input_scope: Callable[[], AbstractContextManager[Target]],
     ) -> TabObservation:
         """Issue one bounded action; ambiguous transport outcomes are never retried."""
@@ -302,14 +396,26 @@ class PinchTabNative:
             before = self.observe()
             if ref not in before.refs:
                 raise NativeDenied("native action denied")
-            result = self._json("POST", f"/tabs/{self.tab_id}/action", {
-                "kind": kind, "ref": ref,
-                "vocab": before.vocabulary_token, "vocabTab": self.tab_id,
-                "autoSwitch": False,
-            }, expected_tab=self.tab_id)
-            if (type(result) is not dict or result.get("success") is not True
-                    or (type(result.get("result")) is dict
-                        and "switchedToTab" in result["result"])):
+            result = self._json(
+                "POST",
+                f"/tabs/{self.tab_id}/action",
+                {
+                    "kind": kind,
+                    "ref": ref,
+                    "vocab": before.vocabulary_token,
+                    "vocabTab": self.tab_id,
+                    "autoSwitch": False,
+                },
+                expected_tab=self.tab_id,
+            )
+            if (
+                type(result) is not dict
+                or result.get("success") is not True
+                or (
+                    type(result.get("result")) is dict
+                    and "switchedToTab" in result["result"]
+                )
+            ):
                 raise NativeDenied("native response denied")
             # A click can complete while PinchTab's fresh tab inventory and
             # snapshot still straddle a navigation. Retry only this read-only

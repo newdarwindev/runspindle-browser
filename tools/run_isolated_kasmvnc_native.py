@@ -11,11 +11,11 @@ import argparse
 import hashlib
 import json
 import os
-from pathlib import Path
 import shutil
 import subprocess
 import sys
 import time
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKER = ROOT / "browser_testing/kasmvnc_native_probe.py"
@@ -40,13 +40,18 @@ def checked(path: Path, expected: str, *, executable: bool = False) -> Path:
 
 def git(*args: str) -> str:
     result = subprocess.run(
-        ["git", "-C", str(ROOT), *args], capture_output=True, text=True,
-        timeout=10, check=True,
+        ["git", "-C", str(ROOT), *args],
+        capture_output=True,
+        text=True,
+        timeout=10,
+        check=True,
     )
     return result.stdout.strip()
 
 
-def run(package: Path, executable: Path, evidence_root: Path, head: str) -> dict:
+def run(
+    package: Path, executable: Path, evidence_root: Path, head: str
+) -> dict[str, str]:
     if os.geteuid() == 0:
         raise ValueError("unprivileged native probe required")
     if len(head) != 40 or any(c not in "0123456789abcdef" for c in head):
@@ -68,71 +73,131 @@ def run(package: Path, executable: Path, evidence_root: Path, head: str) -> dict
     run_dir = evidence_root / f"kasm-run-{int(time.time())}-{os.getpid()}"
     run_dir.mkdir(mode=0o700)
     command = [
-        str(bwrap), "--unshare-net", "--unshare-pid", "--die-with-parent",
-        "--tmpfs", "/", "--ro-bind", "/usr", "/usr",
-        "--ro-bind", "/etc/ld.so.cache", "/etc/ld.so.cache",
-        "--ro-bind", "/etc/fonts", "/etc/fonts",
-        "--ro-bind", "/etc/alternatives", "/etc/alternatives",
-        "--ro-bind", str(ROOT), "/source",
-        "--ro-bind", str(executable), "/test-deps/Xkasmvnc",
-        "--ro-bind", str(WORKER), "/probe.py",
-        "--bind", str(run_dir), "/evidence",
-        "--symlink", "usr/bin", "/bin", "--symlink", "usr/lib", "/lib",
-        "--symlink", "usr/lib64", "/lib64",
-        "--proc", "/proc", "--dev", "/dev",
-        "--tmpfs", "/tmp", "--tmpfs", "/run",
-        "--clearenv", "--setenv", "PATH", "/usr/bin:/bin",
-        "--setenv", "LANG", "C.UTF-8",
-        "--setenv", "REVIEWED_HEAD", head,
-        "--", "/usr/bin/python3", "-B", "/probe.py",
+        str(bwrap),
+        "--unshare-net",
+        "--unshare-pid",
+        "--die-with-parent",
+        "--tmpfs",
+        "/",
+        "--ro-bind",
+        "/usr",
+        "/usr",
+        "--ro-bind",
+        "/etc/ld.so.cache",
+        "/etc/ld.so.cache",
+        "--ro-bind",
+        "/etc/fonts",
+        "/etc/fonts",
+        "--ro-bind",
+        "/etc/alternatives",
+        "/etc/alternatives",
+        "--ro-bind",
+        str(ROOT),
+        "/source",
+        "--ro-bind",
+        str(executable),
+        "/test-deps/Xkasmvnc",
+        "--ro-bind",
+        str(WORKER),
+        "/probe.py",
+        "--bind",
+        str(run_dir),
+        "/evidence",
+        "--symlink",
+        "usr/bin",
+        "/bin",
+        "--symlink",
+        "usr/lib",
+        "/lib",
+        "--symlink",
+        "usr/lib64",
+        "/lib64",
+        "--proc",
+        "/proc",
+        "--dev",
+        "/dev",
+        "--tmpfs",
+        "/tmp",
+        "--tmpfs",
+        "/run",
+        "--clearenv",
+        "--setenv",
+        "PATH",
+        "/usr/bin:/bin",
+        "--setenv",
+        "LANG",
+        "C.UTF-8",
+        "--setenv",
+        "REVIEWED_HEAD",
+        head,
+        "--",
+        "/usr/bin/python3",
+        "-B",
+        "/probe.py",
     ]
-    descriptor = os.open(run_dir / "wrapper.log", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    descriptor = os.open(
+        run_dir / "wrapper.log", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600
+    )
     with os.fdopen(descriptor, "wb") as log:
         try:
             completed = subprocess.run(
-                command, stdin=subprocess.DEVNULL, stdout=log,
-                stderr=subprocess.STDOUT, timeout=45, check=False,
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                timeout=45,
+                check=False,
             )
         except subprocess.TimeoutExpired:
-            raise RuntimeError(f"native probe timed out; evidence retained at {run_dir}") from None
+            raise RuntimeError(
+                f"native probe timed out; evidence retained at {run_dir}"
+            ) from None
     if completed.returncode != 0:
         raise RuntimeError(f"native probe failed; evidence retained at {run_dir}")
     receipt_path = run_dir / "receipt.json"
     receipt = json.loads(receipt_path.read_text())
-    if (receipt.get("status") != "native_frame_and_server_input_rejection_passed"
-            or receipt.get("source_head") != head
-            or receipt.get("kasmvnc_sha256") != KASM_SHA
-            or receipt.get("adapter_sha256") != digest(ROOT / "browser_runtime/kasmvnc_native.py")
-            or receipt.get("probe_sha256") != digest(WORKER)
-            or receipt.get("passive_input_events") != 0
-            or receipt.get("passive_key_events") != 0
-            or not isinstance(receipt.get("positive_control_events"), int)
-            or receipt["positive_control_events"] < 1
-            or not isinstance(receipt.get("positive_key_events"), int)
-            or receipt["positive_key_events"] < 1
-            or receipt.get("before") != [1, 1]
-            or receipt.get("after_view") != [1, 1]
-            or receipt.get("after_full") != [1, 1]
-            or receipt.get("after_local_control") != [40, 40]
-            or receipt.get("server_exit") != 0
-            or receipt.get("stopped_server_binding_denied") is not True
-            or receipt.get("unsafe_server_binding_denied") is not True
-            or receipt.get("unsafe_server_exit") != 0
-            or not isinstance(receipt.get("server_starttime"), str)
-            or not receipt["server_starttime"].isdigit()
-            or not isinstance(receipt.get("server_listener_inode"), str)
-            or not receipt["server_listener_inode"].isdigit()
-            or receipt.get("event_observer_stopped") is not True
-            or not (run_dir / "xkasmvnc.log").is_file()
-            or not (run_dir / "xkasmvnc-missing-pointer-disable.log").is_file()
-            or not (run_dir / "xev.log").is_file()):
+    if (
+        receipt.get("status") != "native_frame_and_server_input_rejection_passed"
+        or receipt.get("source_head") != head
+        or receipt.get("kasmvnc_sha256") != KASM_SHA
+        or receipt.get("adapter_sha256")
+        != digest(ROOT / "browser_runtime/kasmvnc_native.py")
+        or receipt.get("probe_sha256") != digest(WORKER)
+        or receipt.get("passive_input_events") != 0
+        or receipt.get("passive_key_events") != 0
+        or not isinstance(receipt.get("positive_control_events"), int)
+        or receipt["positive_control_events"] < 1
+        or not isinstance(receipt.get("positive_key_events"), int)
+        or receipt["positive_key_events"] < 1
+        or receipt.get("before") != [1, 1]
+        or receipt.get("after_view") != [1, 1]
+        or receipt.get("after_full") != [1, 1]
+        or receipt.get("after_local_control") != [40, 40]
+        or receipt.get("server_exit") != 0
+        or receipt.get("stopped_server_binding_denied") is not True
+        or receipt.get("unsafe_server_binding_denied") is not True
+        or receipt.get("unsafe_server_exit") != 0
+        or not isinstance(receipt.get("server_starttime"), str)
+        or not receipt["server_starttime"].isdigit()
+        or not isinstance(receipt.get("server_listener_inode"), str)
+        or not receipt["server_listener_inode"].isdigit()
+        or receipt.get("event_observer_stopped") is not True
+        or not (run_dir / "xkasmvnc.log").is_file()
+        or not (run_dir / "xkasmvnc-missing-pointer-disable.log").is_file()
+        or not (run_dir / "xev.log").is_file()
+    ):
         raise RuntimeError(f"native receipt disagrees; evidence retained at {run_dir}")
     if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
-        raise RuntimeError(f"source changed during native probe; evidence retained at {run_dir}")
+        raise RuntimeError(
+            f"source changed during native probe; evidence retained at {run_dir}"
+        )
     return {
-        "status": receipt["status"], "source_head": head,
-        "package_sha256": digest(package), "receipt": str(receipt_path),
-        "receipt_sha256": digest(receipt_path), "evidence": str(run_dir),
+        "status": receipt["status"],
+        "source_head": head,
+        "package_sha256": digest(package),
+        "receipt": str(receipt_path),
+        "receipt_sha256": digest(receipt_path),
+        "evidence": str(run_dir),
     }
 
 
@@ -144,7 +209,9 @@ def main() -> int:
     parser.add_argument("--expected-head", required=True)
     args = parser.parse_args()
     try:
-        result = run(args.package, args.xkasmvnc, args.evidence_root, args.expected_head)
+        result = run(
+            args.package, args.xkasmvnc, args.evidence_root, args.expected_head
+        )
     except (OSError, ValueError, RuntimeError, subprocess.SubprocessError) as error:
         print(json.dumps({"status": "blocked", "reason": str(error)}))
         return 78

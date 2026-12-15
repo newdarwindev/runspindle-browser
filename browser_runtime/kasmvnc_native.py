@@ -10,13 +10,13 @@ launcher must verify the server flags and live absence of input separately.
 
 from __future__ import annotations
 
+import hashlib
 import os
-from pathlib import Path
 import socket
 import struct
-import hashlib
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Callable
 
 
@@ -37,11 +37,17 @@ class Frame:
     sha256: str
 
 
-_REQUIRED_FLAGS = frozenset({
-    "-noWebsocket", "-disableBasicAuth", "-localhost",
-    "-AcceptPointerEvents=0", "-AcceptKeyEvents=0",
-    "-AcceptCutText=0", "-AcceptSetDesktopSize=0",
-})
+_REQUIRED_FLAGS = frozenset(
+    {
+        "-noWebsocket",
+        "-disableBasicAuth",
+        "-localhost",
+        "-AcceptPointerEvents=0",
+        "-AcceptKeyEvents=0",
+        "-AcceptCutText=0",
+        "-AcceptSetDesktopSize=0",
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -55,16 +61,25 @@ class KasmServerBinding:
     listener_inode: str
 
     @classmethod
-    def attest(cls, *, pid: int, port: int, executable_sha256: str) -> KasmServerBinding:
+    def attest(
+        cls, *, pid: int, port: int, executable_sha256: str
+    ) -> KasmServerBinding:
         binding = cls(pid, port, executable_sha256, "", "")
         starttime, inode = binding._inspect()
         return cls(pid, port, executable_sha256, starttime, inode)
 
     def _inspect(self) -> tuple[str, str]:
         try:
-            if type(self.pid) is not int or self.pid < 1 or type(self.port) is not int or not 1 <= self.port <= 65535:
+            if (
+                type(self.pid) is not int
+                or self.pid < 1
+                or type(self.port) is not int
+                or not 1 <= self.port <= 65535
+            ):
                 raise ValueError
-            if len(self.executable_sha256) != 64 or any(c not in "0123456789abcdef" for c in self.executable_sha256):
+            if len(self.executable_sha256) != 64 or any(
+                c not in "0123456789abcdef" for c in self.executable_sha256
+            ):
                 raise ValueError
             base = Path(f"/proc/{self.pid}")
             if os.stat(base / "ns/net").st_ino != os.stat("/proc/self/ns/net").st_ino:
@@ -80,20 +95,29 @@ class KasmServerBinding:
                     key = flag.split("=", 1)[0]
                     if any(arg.startswith(key + "=") and arg != flag for arg in args):
                         raise ValueError
-            if ("-rfbport" not in args or args[args.index("-rfbport") + 1] != str(self.port)
-                    or "-SecurityTypes" not in args
-                    or args[args.index("-SecurityTypes") + 1] != "VncAuth"):
+            if (
+                "-rfbport" not in args
+                or args[args.index("-rfbport") + 1] != str(self.port)
+                or "-SecurityTypes" not in args
+                or args[args.index("-SecurityTypes") + 1] != "VncAuth"
+            ):
                 raise ValueError
             with (base / "exe").open("rb") as executable:
-                if hashlib.file_digest(executable, "sha256").hexdigest() != self.executable_sha256:
+                if (
+                    hashlib.file_digest(executable, "sha256").hexdigest()
+                    != self.executable_sha256
+                ):
                     raise ValueError
             listeners = set()
             for line in Path("/proc/self/net/tcp").read_text().splitlines()[1:]:
                 parts = line.split()
-                if (parts[1] == f"0100007F:{self.port:04X}" and parts[3] == "0A"):
+                if parts[1] == f"0100007F:{self.port:04X}" and parts[3] == "0A":
                     listeners.add(parts[9])
-            owned = {os.readlink(fd)[8:-1] for fd in (base / "fd").iterdir()
-                     if os.readlink(fd).startswith("socket:[")}
+            owned = {
+                os.readlink(fd)[8:-1]
+                for fd in (base / "fd").iterdir()
+                if os.readlink(fd).startswith("socket:[")
+            }
             found = listeners & owned
             if len(found) != 1:
                 raise ValueError
@@ -126,14 +150,21 @@ def _vnc_response(challenge: bytes, password: bytes) -> bytes:
 
     key = bytes(int(f"{value:08b}"[::-1], 2) for value in password[:8].ljust(8, b"\0"))
     cipher = Cipher(algorithms.TripleDES(key * 3), modes.ECB()).encryptor()
-    return cipher.update(challenge) + cipher.finalize()
+    result: bytes = cipher.update(challenge) + cipher.finalize()
+    return result
 
 
 class KasmVNCPassive:
     """Connect to one local read-only RFB endpoint; own and close its socket."""
 
-    def __init__(self, *, port: int, password: bytes,
-                 server_binding: KasmServerBinding, timeout: float = 2.0):
+    def __init__(
+        self,
+        *,
+        port: int,
+        password: bytes,
+        server_binding: KasmServerBinding,
+        timeout: float = 2.0,
+    ):
         if type(port) is not int or not 1 <= port <= 65535:
             raise PassiveDenied("passive endpoint denied")
         if type(password) is not bytes or not 1 <= len(password) <= 8:
@@ -172,8 +203,12 @@ class KasmVNCPassive:
             # ServerInit is exactly 24 bytes: width/height, 16-byte pixel
             # format, then the four-byte name length. The name follows it.
             name_len = struct.unpack(">I", header[20:24])[0]
-            if (not 0 < width <= 16384 or not 0 < height <= 16384
-                    or bits_per_pixel not in (8, 16, 32) or name_len > 256):
+            if (
+                not 0 < width <= 16384
+                or not 0 < height <= 16384
+                or bits_per_pixel not in (8, 16, 32)
+                or name_len > 256
+            ):
                 raise PassiveDenied("passive display denied")
             name = _read_exact(stream, name_len).decode("utf-8", errors="replace")
             self._stream = stream
@@ -185,7 +220,9 @@ class KasmVNCPassive:
             if self._stream is None and stream is not None:
                 stream.close()
 
-    def connect(self, *, view_scope: Callable[[], AbstractContextManager[bool]]) -> Display:
+    def connect(
+        self, *, view_scope: Callable[[], AbstractContextManager[bool]]
+    ) -> Display:
         """Read display metadata and close before passive authority is released."""
         with view_scope() as admitted:
             if admitted is not True:
@@ -197,7 +234,9 @@ class KasmVNCPassive:
             finally:
                 self.close()
 
-    def snapshot(self, *, view_scope: Callable[[], AbstractContextManager[bool]]) -> Frame:
+    def snapshot(
+        self, *, view_scope: Callable[[], AbstractContextManager[bool]]
+    ) -> Frame:
         """Read one bounded raw framebuffer update without sending input events."""
         with view_scope() as admitted:
             if admitted is not True:
@@ -209,7 +248,9 @@ class KasmVNCPassive:
                 if display.width * display.height * pixel_bytes > 16 * 1024 * 1024:
                     raise PassiveDenied("passive frame denied")
                 stream.sendall(struct.pack(">BBHi", 2, 0, 1, 0))  # Raw encoding only.
-                stream.sendall(struct.pack(">BBHHHH", 3, 0, 0, 0, display.width, display.height))
+                stream.sendall(
+                    struct.pack(">BBHHHH", 3, 0, 0, 0, display.width, display.height)
+                )
                 update = _read_exact(stream, 4)
                 rectangles = struct.unpack(">H", update[2:])[0]
                 if update[:2] != b"\0\0" or not 1 <= rectangles <= 32:
@@ -223,9 +264,14 @@ class KasmVNCPassive:
                     x, y, width, height, encoding = struct.unpack(">HHHHi", header)
                     length = width * height * pixel_bytes
                     total += length
-                    if (encoding != 0 or not width or not height
-                            or x + width > display.width or y + height > display.height
-                            or total > 16 * 1024 * 1024):
+                    if (
+                        encoding != 0
+                        or not width
+                        or not height
+                        or x + width > display.width
+                        or y + height > display.height
+                        or total > 16 * 1024 * 1024
+                    ):
                         raise PassiveDenied("passive frame denied")
                     rectangle = bytearray()
                     while length:
@@ -240,8 +286,8 @@ class KasmVNCPassive:
                         covered[pixel_start:pixel_end] = b"\x01" * width
                         byte_start = pixel_start * pixel_bytes
                         source_start = row * width * pixel_bytes
-                        pixels[byte_start:byte_start + width * pixel_bytes] = (
-                            rectangle[source_start:source_start + width * pixel_bytes]
+                        pixels[byte_start : byte_start + width * pixel_bytes] = (
+                            rectangle[source_start : source_start + width * pixel_bytes]
                         )
                     covered_count += width * height
                 if covered_count != display.width * display.height:
