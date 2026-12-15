@@ -15,11 +15,15 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from browser_testing.account_e2e import BAO_SHA256, CHROMIUM_PINS  # noqa: E402
-from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
-from tools.run_isolated_account_e2e import BWRAP_SHA256, CERTUTIL_PINS, run  # noqa: E402
-from tools import run_isolated_pinchtab_native as pinch_lane  # noqa: E402
 from tools import run_isolated_kasmvnc_native as kasm_lane  # noqa: E402
 from tools import run_isolated_linked_native as linked_lane  # noqa: E402
+from tools import run_isolated_pinchtab_native as pinch_lane  # noqa: E402
+from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
+from tools.run_isolated_account_e2e import (  # noqa: E402
+    BWRAP_SHA256,
+    CERTUTIL_PINS,
+    run,
+)
 
 
 def identity(path: Path | None, digests: set[str]) -> str:
@@ -52,9 +56,14 @@ def valid_receipt(receipt: dict[str, Any]) -> bool:
 
 
 def run_lane(
-    bao: Path | None, chromium: Path, certutil: Path, *,
-    pinchtab: Path | None = None, kasm_package: Path | None = None,
-    xkasmvnc: Path | None = None, evidence_root: Path | None = None,
+    bao: Path | None,
+    chromium: Path,
+    certutil: Path,
+    *,
+    pinchtab: Path | None = None,
+    kasm_package: Path | None = None,
+    xkasmvnc: Path | None = None,
+    evidence_root: Path | None = None,
 ) -> tuple[dict[str, Any], int]:
     dependencies = {
         "OpenBao": identity(bao, {BAO_SHA256}),
@@ -87,46 +96,79 @@ def run_lane(
                 sublane = "passed"
                 reason = "native_sublanes_not_run"
     native_paths = (pinchtab, kasm_package, xkasmvnc, evidence_root)
-    if sublane == "passed" and any(path is not None for path in native_paths) and not all(
-        path is not None for path in native_paths
+    if (
+        sublane == "passed"
+        and any(path is not None for path in native_paths)
+        and not all(path is not None for path in native_paths)
     ):
         reason = "native_sublane_arguments_incomplete"
-    if sublane == "passed" and all(path is not None for path in native_paths):
+    if (
+        sublane == "passed"
+        and pinchtab is not None
+        and kasm_package is not None
+        and xkasmvnc is not None
+        and evidence_root is not None
+    ):
         try:
             head = subprocess.check_output(
-                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=10,
+                ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                text=True,
+                timeout=10,
             ).strip()
             if subprocess.check_output(
-                ["git", "-C", str(ROOT), "status", "--porcelain"], text=True, timeout=10,
+                ["git", "-C", str(ROOT), "status", "--porcelain"],
+                text=True,
+                timeout=10,
             ):
                 raise ValueError("source changed")
             native["PinchTab"] = {"status": "failed"}
             native["PinchTab"] = pinch_lane.run(pinchtab, certutil, evidence_root, head)
             native["KasmVNC"] = {"status": "failed"}
-            native["KasmVNC"] = kasm_lane.run(kasm_package, xkasmvnc, evidence_root, head)
+            native["KasmVNC"] = kasm_lane.run(
+                kasm_package, xkasmvnc, evidence_root, head
+            )
             native["linked_headed_session"] = {"status": "failed"}
             native["linked_headed_session"] = linked_lane.run(
-                pinchtab, kasm_package, xkasmvnc, certutil, evidence_root, head,
+                pinchtab,
+                kasm_package,
+                xkasmvnc,
+                certutil,
+                evidence_root,
+                head,
             )
-            if subprocess.check_output(
-                ["git", "-C", str(ROOT), "rev-parse", "HEAD"], text=True, timeout=10,
-            ).strip() != head:
+            if (
+                subprocess.check_output(
+                    ["git", "-C", str(ROOT), "rev-parse", "HEAD"],
+                    text=True,
+                    timeout=10,
+                ).strip()
+                != head
+            ):
                 raise ValueError("source changed")
             native["source_head"] = head
             native["passive_view_no_input"] = "linked_and_component_probes_passed"
-            if native["linked_headed_session"].get("synthetic_handback") != "pending_denial_after_timeout_and_restart":
+            if (
+                native["linked_headed_session"].get("synthetic_handback")
+                != "pending_denial_after_timeout_and_restart"
+            ):
                 raise ValueError("synthetic handback receipt incomplete")
-            native["fenced_handback_after_timeout_and_restart"] = "synthetic_pending_denial_passed"
+            native["fenced_handback_after_timeout_and_restart"] = (
+                "synthetic_pending_denial_passed"
+            )
             reason = "production_authority_and_active_handback_not_qualified"
         except Exception:
             # Do not export upstream errors, paths or fixture contents.
             reason = "native_sublane_failed"
     issue93_passed = (
         sublane == "passed"
-        and native["PinchTab"].get("status") == "transport_readback_restart_fence_passed"
-        and native["KasmVNC"].get("status") == "native_frame_and_server_input_rejection_passed"
-        and native["linked_headed_session"].get("status") == "linked_headed_submission_passed"
-        and native["fenced_handback_after_timeout_and_restart"] == "synthetic_pending_denial_passed"
+        and native["PinchTab"].get("status")
+        == "transport_readback_restart_fence_passed"
+        and native["KasmVNC"].get("status")
+        == "native_frame_and_server_input_rejection_passed"
+        and native["linked_headed_session"].get("status")
+        == "linked_headed_submission_passed"
+        and native["fenced_handback_after_timeout_and_restart"]
+        == "synthetic_pending_denial_passed"
         and isinstance(native.get("source_head"), str)
         and len(native["source_head"]) == 40
     )
@@ -163,7 +205,9 @@ def issue93_result(report: dict[str, Any]) -> tuple[dict[str, Any], int]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bao", type=Path)
-    parser.add_argument("--chromium", type=Path, default=Path("/usr/lib/chromium/chromium"))
+    parser.add_argument(
+        "--chromium", type=Path, default=Path("/usr/lib/chromium/chromium")
+    )
     parser.add_argument("--certutil", type=Path, default=Path("/usr/bin/certutil"))
     parser.add_argument("--pinchtab", type=Path)
     parser.add_argument("--kasm-package", type=Path)
@@ -172,9 +216,13 @@ def main() -> int:
     parser.add_argument("--issue93-only", action="store_true")
     args = parser.parse_args()
     report, code = run_lane(
-        args.bao, args.chromium, args.certutil,
-        pinchtab=args.pinchtab, kasm_package=args.kasm_package,
-        xkasmvnc=args.xkasmvnc, evidence_root=args.evidence_root,
+        args.bao,
+        args.chromium,
+        args.certutil,
+        pinchtab=args.pinchtab,
+        kasm_package=args.kasm_package,
+        xkasmvnc=args.xkasmvnc,
+        evidence_root=args.evidence_root,
     )
     if args.issue93_only:
         report, code = issue93_result(report)

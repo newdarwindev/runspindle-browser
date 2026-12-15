@@ -10,24 +10,35 @@ import contextlib
 import hashlib
 import json
 import os
-from pathlib import Path
 import signal
 import socket
 import struct
 import subprocess
 import sys
 import time
+from io import BufferedWriter
+from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, "/source")
-from browser_runtime.kasmvnc_native import KasmServerBinding, KasmVNCPassive, PassiveDenied, _vnc_response
+from browser_runtime.kasmvnc_native import (
+    KasmServerBinding,
+    KasmVNCPassive,
+    PassiveDenied,
+    _vnc_response,
+)
 
 KASM_SHA = "7d93f67719dfc74c50627730ccc5c1cd4d13bf562532e2d470c3d7ef0e358e44"
 PORT = 5997
 DISPLAY = ":199"
 SAFE_FLAGS = (
-    "-noWebsocket", "-disableBasicAuth", "-localhost",
-    "-AcceptPointerEvents=0", "-AcceptKeyEvents=0",
-    "-AcceptCutText=0", "-AcceptSetDesktopSize=0",
+    "-noWebsocket",
+    "-disableBasicAuth",
+    "-localhost",
+    "-AcceptPointerEvents=0",
+    "-AcceptKeyEvents=0",
+    "-AcceptCutText=0",
+    "-AcceptSetDesktopSize=0",
 )
 
 
@@ -63,10 +74,14 @@ def input_attempt(password: bytes, x: int, y: int) -> None:
         stream.sendall(b"\x01")
         header = read_exact(stream, 24)
         read_exact(stream, struct.unpack(">I", header[20:24])[0])
+
         # KasmVNC 1.5.2 uses a two-byte mask and two signed scroll fields.
-        event = lambda mask: struct.pack(">BHHHhh", 5, mask, x, y, 0, 0)
+        def event(mask: int) -> bytes:
+            return struct.pack(">BHHHhh", 5, mask, x, y, 0, 0)
+
         stream.sendall(
-            event(1) + event(0)
+            event(1)
+            + event(0)
             + struct.pack(">BBHI", 4, 1, 0, 0x61)
             + struct.pack(">BBHI", 4, 0, 0, 0x61)
         )
@@ -76,7 +91,9 @@ def input_attempt(password: bytes, x: int, y: int) -> None:
 def pointer_position(env: dict[str, str]) -> list[int]:
     output = subprocess.check_output(
         ["/usr/bin/xdotool", "getmouselocation", "--shell"],
-        env=env, text=True, timeout=3,
+        env=env,
+        text=True,
+        timeout=3,
     )
     fields = dict(line.split("=", 1) for line in output.splitlines() if "=" in line)
     return [int(fields["X"]), int(fields["Y"])]
@@ -87,7 +104,7 @@ def event_count(path: Path) -> int:
     return value.count("MotionNotify event") + value.count("ButtonPress event")
 
 
-def stop_group(process: subprocess.Popen, timeout: int = 5) -> int:
+def stop_group(process: subprocess.Popen[bytes], timeout: int = 5) -> int:
     if process.poll() is None:
         os.killpg(process.pid, signal.SIGTERM)
         try:
@@ -101,9 +118,11 @@ def stop_group(process: subprocess.Popen, timeout: int = 5) -> int:
 def main() -> None:
     if os.geteuid() == 0:
         raise RuntimeError("unprivileged native probe required")
-    interfaces = {line.split(":", 1)[0].strip()
-                  for line in Path("/proc/self/net/dev").read_text().splitlines()
-                  if ":" in line}
+    interfaces = {
+        line.split(":", 1)[0].strip()
+        for line in Path("/proc/self/net/dev").read_text().splitlines()
+        if ":" in line
+    }
     if interfaces != {"lo"}:
         raise RuntimeError("loopback-only native probe required")
     if digest(Path("/test-deps/Xkasmvnc")) != KASM_SHA:
@@ -114,17 +133,41 @@ def main() -> None:
     password_file = base / "passwd"
     with password_file.open("xb") as output:
         subprocess.run(
-            ["/usr/bin/tightvncpasswd", "-f"], input=b"fullpass\nviewpass\n",
-            stdout=output, stderr=subprocess.DEVNULL, check=True, timeout=5,
+            ["/usr/bin/tightvncpasswd", "-f"],
+            input=b"fullpass\nviewpass\n",
+            stdout=output,
+            stderr=subprocess.DEVNULL,
+            check=True,
+            timeout=5,
         )
     password_file.chmod(0o600)
     server_log = (base / "xkasmvnc.log").open("xb")
     server = subprocess.Popen(
-        ["/test-deps/Xkasmvnc", DISPLAY, "-geometry", "64x64", "-depth", "24",
-         "-rfbport", str(PORT), "-PasswordFile", str(password_file),
-         "-SecurityTypes", "VncAuth", "-PublicIP", "127.0.0.1",
-         "-ac", "-extension", "GLX", "-nolisten", "tcp", *SAFE_FLAGS],
-        stdin=subprocess.DEVNULL, stdout=server_log, stderr=subprocess.STDOUT,
+        [
+            "/test-deps/Xkasmvnc",
+            DISPLAY,
+            "-geometry",
+            "64x64",
+            "-depth",
+            "24",
+            "-rfbport",
+            str(PORT),
+            "-PasswordFile",
+            str(password_file),
+            "-SecurityTypes",
+            "VncAuth",
+            "-PublicIP",
+            "127.0.0.1",
+            "-ac",
+            "-extension",
+            "GLX",
+            "-nolisten",
+            "tcp",
+            *SAFE_FLAGS,
+        ],
+        stdin=subprocess.DEVNULL,
+        stdout=server_log,
+        stderr=subprocess.STDOUT,
         start_new_session=True,
     )
     watcher = None
@@ -137,8 +180,11 @@ def main() -> None:
             if server.poll() is not None:
                 raise RuntimeError("KasmVNC exited before X ready")
             ready = subprocess.run(
-                ["/usr/bin/xdpyinfo"], env=env, stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL, timeout=2,
+                ["/usr/bin/xdpyinfo"],
+                env=env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=2,
             )
             if ready.returncode == 0:
                 break
@@ -147,16 +193,37 @@ def main() -> None:
             raise RuntimeError("KasmVNC X display never ready")
         subprocess.run(
             ["/usr/bin/xsetroot", "-solid", "#ff0000"],
-            env=env, check=True, timeout=5,
+            env=env,
+            check=True,
+            timeout=5,
         )
         unsafe_log = (base / "xkasmvnc-missing-pointer-disable.log").open("xb")
         unsafe = subprocess.Popen(
-            ["/test-deps/Xkasmvnc", ":198", "-geometry", "64x64", "-depth", "24",
-             "-rfbport", "5998", "-PasswordFile", str(password_file),
-             "-SecurityTypes", "VncAuth", "-PublicIP", "127.0.0.1",
-             "-ac", "-extension", "GLX", "-nolisten", "tcp",
-             *(flag for flag in SAFE_FLAGS if flag != "-AcceptPointerEvents=0")],
-            stdin=subprocess.DEVNULL, stdout=unsafe_log, stderr=subprocess.STDOUT,
+            [
+                "/test-deps/Xkasmvnc",
+                ":198",
+                "-geometry",
+                "64x64",
+                "-depth",
+                "24",
+                "-rfbport",
+                "5998",
+                "-PasswordFile",
+                str(password_file),
+                "-SecurityTypes",
+                "VncAuth",
+                "-PublicIP",
+                "127.0.0.1",
+                "-ac",
+                "-extension",
+                "GLX",
+                "-nolisten",
+                "tcp",
+                *(flag for flag in SAFE_FLAGS if flag != "-AcceptPointerEvents=0"),
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=unsafe_log,
+            stderr=subprocess.STDOUT,
             start_new_session=True,
         )
         try:
@@ -165,8 +232,11 @@ def main() -> None:
                 if unsafe.poll() is not None:
                     raise RuntimeError("unsafe control server exited before X ready")
                 ready = subprocess.run(
-                    ["/usr/bin/xdpyinfo"], env=unsafe_env, stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL, timeout=2,
+                    ["/usr/bin/xdpyinfo"],
+                    env=unsafe_env,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=2,
                 )
                 if ready.returncode == 0:
                     break
@@ -174,7 +244,9 @@ def main() -> None:
             else:
                 raise RuntimeError("unsafe control server never became ready")
             try:
-                KasmServerBinding.attest(pid=unsafe.pid, port=5998, executable_sha256=KASM_SHA)
+                KasmServerBinding.attest(
+                    pid=unsafe.pid, port=5998, executable_sha256=KASM_SHA
+                )
             except PassiveDenied:
                 unsafe_binding_denied = True
             else:
@@ -185,17 +257,23 @@ def main() -> None:
         if unsafe_exit != 0:
             raise RuntimeError("unsafe control server teardown failed")
         binding = KasmServerBinding.attest(
-            pid=server.pid, port=PORT, executable_sha256=KASM_SHA,
+            pid=server.pid,
+            port=PORT,
+            executable_sha256=KASM_SHA,
         )
         for bad in (KASM_SHA[:-1] + ("0" if KASM_SHA[-1] != "0" else "1"),):
             try:
-                KasmServerBinding.attest(pid=server.pid, port=PORT, executable_sha256=bad)
+                KasmServerBinding.attest(
+                    pid=server.pid, port=PORT, executable_sha256=bad
+                )
             except PassiveDenied:
                 pass
             else:
                 raise RuntimeError("server executable mismatch was accepted")
         viewer = KasmVNCPassive(
-            port=PORT, password=b"viewpass", timeout=5,
+            port=PORT,
+            password=b"viewpass",
+            timeout=5,
             server_binding=binding,
         )
         display = viewer.connect(view_scope=lambda: contextlib.nullcontext(True))
@@ -206,14 +284,27 @@ def main() -> None:
             raise RuntimeError("native frame unavailable")
         subprocess.run(
             ["/usr/bin/xdotool", "mousemove", "--sync", "1", "1"],
-            env=env, check=True, timeout=3,
+            env=env,
+            check=True,
+            timeout=3,
         )
         watcher_log = (base / "xev.log").open("xb")
         watcher = subprocess.Popen(
-            ["/usr/bin/stdbuf", "-oL", "/usr/bin/xev", "-root",
-             "-event", "mouse", "-event", "keyboard"],
-            env=env, stdin=subprocess.DEVNULL, stdout=watcher_log,
-            stderr=subprocess.STDOUT, start_new_session=True,
+            [
+                "/usr/bin/stdbuf",
+                "-oL",
+                "/usr/bin/xev",
+                "-root",
+                "-event",
+                "mouse",
+                "-event",
+                "keyboard",
+            ],
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=watcher_log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
         time.sleep(0.2)
         if watcher.poll() is not None:
@@ -225,24 +316,34 @@ def main() -> None:
         after_full = pointer_position(env)
         time.sleep(0.2)
         passive_events = event_count(base / "xev.log")
-        passive_key_events = ((base / "xev.log").read_text().count("KeyPress event")
-                              + (base / "xev.log").read_text().count("KeyRelease event"))
+        passive_key_events = (base / "xev.log").read_text().count("KeyPress event") + (
+            base / "xev.log"
+        ).read_text().count("KeyRelease event")
         subprocess.run(
             ["/usr/bin/xdotool", "mousemove", "--sync", "40", "40"],
-            env=env, check=True, timeout=3,
+            env=env,
+            check=True,
+            timeout=3,
         )
         time.sleep(0.2)
         positive_events = event_count(base / "xev.log")
         subprocess.run(
-            ["/usr/bin/xdotool", "key", "a"], env=env, check=True, timeout=3,
+            ["/usr/bin/xdotool", "key", "a"],
+            env=env,
+            check=True,
+            timeout=3,
         )
         time.sleep(0.2)
-        positive_key_events = ((base / "xev.log").read_text().count("KeyPress event")
-                               + (base / "xev.log").read_text().count("KeyRelease event"))
+        positive_key_events = (base / "xev.log").read_text().count("KeyPress event") + (
+            base / "xev.log"
+        ).read_text().count("KeyRelease event")
         after_local = pointer_position(env)
         details = {
-            "display": display.__dict__, "frame_sha256": frame.sha256,
-            "before": before, "after_view": after_view, "after_full": after_full,
+            "display": display.__dict__,
+            "frame_sha256": frame.sha256,
+            "before": before,
+            "after_view": after_view,
+            "after_full": after_full,
             "passive_input_events": passive_events,
             "positive_control_events": positive_events,
             "passive_key_events": passive_key_events,
@@ -254,17 +355,26 @@ def main() -> None:
             "unsafe_server_binding_denied": unsafe_binding_denied,
             "unsafe_server_exit": unsafe_exit,
         }
-        if (before != [1, 1] or after_view != before or after_full != before
-                or passive_events != 0 or positive_events <= 0
-                or passive_key_events != 0 or positive_key_events <= 0
-                or after_local != [40, 40]):
-            raise RuntimeError("native server input rejection disagrees: "
-                               + json.dumps(details, sort_keys=True))
+        if (
+            before != [1, 1]
+            or after_view != before
+            or after_full != before
+            or passive_events != 0
+            or positive_events <= 0
+            or passive_key_events != 0
+            or positive_key_events <= 0
+            or after_local != [40, 40]
+        ):
+            raise RuntimeError(
+                "native server input rejection disagrees: "
+                + json.dumps(details, sort_keys=True)
+            )
         qualified = True
     finally:
         if watcher is not None:
             stop_group(watcher, 3)
-            watcher_log.close()
+            # The watcher is started only after opening its log.
+            cast(BufferedWriter, watcher_log).close()
         server_exit = stop_group(server)
         server_log.close()
         if qualified:
@@ -281,17 +391,31 @@ def main() -> None:
                 "source_head": os.environ.get("REVIEWED_HEAD"),
                 "kasmvnc_source": "b3ab9ac88e5283e986c65236cf0ed7462ec1505e",
                 "kasmvnc_sha256": digest(Path("/test-deps/Xkasmvnc")),
-                "adapter_sha256": digest(Path("/source/browser_runtime/kasmvnc_native.py")),
+                "adapter_sha256": digest(
+                    Path("/source/browser_runtime/kasmvnc_native.py")
+                ),
                 "probe_sha256": digest(Path("/probe.py")),
                 "server_flags": list(SAFE_FLAGS),
                 "server_exit": server_exit,
-                "event_observer_stopped": watcher is not None and watcher.poll() is not None,
+                "event_observer_stopped": watcher is not None
+                and watcher.poll() is not None,
                 "scope": "native passive frame and synthetic server input rejection only",
                 **details,
             }
-            (base / "receipt.json").write_text(json.dumps(receipt, sort_keys=True, indent=2) + "\n")
-        print(json.dumps({"qualified": qualified, "server_exit": server_exit,
-                          "evidence": str(base)}, sort_keys=True), flush=True)
+            (base / "receipt.json").write_text(
+                json.dumps(receipt, sort_keys=True, indent=2) + "\n"
+            )
+        print(
+            json.dumps(
+                {
+                    "qualified": qualified,
+                    "server_exit": server_exit,
+                    "evidence": str(base),
+                },
+                sort_keys=True,
+            ),
+            flush=True,
+        )
 
 
 if __name__ == "__main__":
