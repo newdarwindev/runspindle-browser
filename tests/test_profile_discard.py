@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, cast
@@ -81,7 +82,7 @@ class DiscardTests(unittest.TestCase):
         )
 
     def rows(self) -> dict[str, list[tuple[Any, ...]]]:
-        with sqlite3.connect(self.store_path / "profiles.sqlite3") as db:
+        with closing(sqlite3.connect(self.store_path / "profiles.sqlite3")) as db, db:
             tables = [
                 row[0]
                 for row in db.execute(
