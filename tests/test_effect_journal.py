@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -105,7 +106,7 @@ class EffectJournalTests(unittest.TestCase):
         )
 
     def observe_state(self) -> list[tuple[Any, ...]]:
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute(
                 "SELECT operation,digest,outcome,evidence FROM operations"
             ).fetchall()
@@ -255,7 +256,7 @@ class EffectJournalTests(unittest.TestCase):
         for fault, count, code in (("crash_before", 0, 17), ("crash_after", 1, 18)):
             with self.subTest(fault=fault):
                 self.journal.db.execute("DELETE FROM operations")
-                with sqlite3.connect(self.site.path) as db:
+                with closing(sqlite3.connect(self.site.path)) as db, db:
                     db.execute("DELETE FROM events")
                 child = self.spawn(fault)
                 stdout, stderr = child.communicate(timeout=15)
