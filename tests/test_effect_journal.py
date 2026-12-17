@@ -55,7 +55,9 @@ class EffectJournalTests(unittest.TestCase):
             self.addCleanup(db.close)
             return db
 
-        with patch("browser_testing.effect_site.sqlite3.connect", side_effect=record_connect):
+        with patch(
+            "browser_testing.effect_site.sqlite3.connect", side_effect=record_connect
+        ):
             site = Site(Path(self.tmp.name) / "lifetime.sqlite")
             site.submit(BINDING, PAYLOAD)
             self.assertEqual(site.observe(BINDING, DIGEST).outcome, "confirmed")
