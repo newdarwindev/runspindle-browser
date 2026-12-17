@@ -25,6 +25,11 @@ from tools.qualify_account_e2e import passed_mode, source_hashes  # noqa: E402
 
 BWRAP_SHA256 = "263a40b4dca7b24d47c05bf2f64d05093dbefa8577c556c9a185040a173bf7b8"
 CERTUTIL_SHA256 = "d5bf6c43189c977e2be9cdf50e1ae0f298585f43ed49cff459734e8a044a41ff"
+CERTUTIL_PINS = {
+    CERTUTIL_SHA256,
+    # Debian snapshot libnss3-tools 2:3.129-1 amd64; see the live-gateway runbook.
+    "315719d1cf04b4fbfcf22cc59a75c1acf88810a34acb9534efe1ac2d7177507f",
+}
 
 
 def pinned(path: Path, allowed: set[str]) -> Path:
@@ -146,7 +151,7 @@ def run(bao: Path, chromium: Path, certutil: Path) -> dict[str, object]:
     # Chromium loads sibling runtime files, so use the qualified system path.
     if chromium != Path("/usr/lib/chromium/chromium"):
         raise ValueError("unsupported Chromium layout")
-    certutil = pinned(certutil, {CERTUTIL_SHA256})
+    certutil = pinned(certutil, CERTUTIL_PINS)
     paths = (bao, chromium, certutil, Path("/usr/bin/bwrap"))
     before = {str(p): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     staging = Path(tempfile.mkdtemp(prefix="account-e2e-tools-"))

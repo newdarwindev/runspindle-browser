@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 import sqlite3
+from contextlib import closing
 from dataclasses import asdict
 from pathlib import Path
 
@@ -14,7 +15,7 @@ class Site:
     def __init__(self, path: str | Path, fault: str = "none") -> None:
         self.path = path
         self.fault = fault
-        with sqlite3.connect(path) as db:
+        with closing(sqlite3.connect(path)) as db, db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS events (binding TEXT,digest TEXT,outcome TEXT)"
             )
@@ -24,7 +25,7 @@ class Site:
             os._exit(17)
         encoded = json.dumps(asdict(binding), sort_keys=True)
         digest = hashlib.sha256(payload).hexdigest()
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             db.execute(
                 "INSERT INTO events VALUES (?,?,?)",
                 (
@@ -41,7 +42,7 @@ class Site:
 
     def observe(self, binding: Binding, digest: str) -> Readback:
         encoded = json.dumps(asdict(binding), sort_keys=True)
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             rows = db.execute(
                 "SELECT outcome FROM events WHERE binding=? AND digest=?",
                 (encoded, digest),
@@ -55,7 +56,7 @@ class Site:
         return Readback(binding, digest, outcome, evidence)
 
     def effects(self) -> int:
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return int(
                 db.execute(
                     "SELECT COUNT(*) FROM events WHERE outcome='confirmed'"

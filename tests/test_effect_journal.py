@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing
 from dataclasses import asdict, replace
 from pathlib import Path
 from typing import Any
@@ -44,6 +45,28 @@ finally: journal.close()
 
 
 class EffectJournalTests(unittest.TestCase):
+    def test_fixture_closes_each_sqlite_connection_after_commit(self) -> None:
+        connected: list[sqlite3.Connection] = []
+        real_connect = sqlite3.connect
+
+        def record_connect(path: str | Path) -> sqlite3.Connection:
+            db = real_connect(path)
+            connected.append(db)
+            self.addCleanup(db.close)
+            return db
+
+        with patch(
+            "browser_testing.effect_site.sqlite3.connect", side_effect=record_connect
+        ):
+            site = Site(Path(self.tmp.name) / "lifetime.sqlite")
+            site.submit(BINDING, PAYLOAD)
+            self.assertEqual(site.observe(BINDING, DIGEST).outcome, "confirmed")
+            self.assertEqual(site.effects(), 1)
+        self.assertEqual(len(connected), 4)
+        for db in connected:
+            with self.assertRaises(sqlite3.ProgrammingError):
+                db.execute("SELECT 1")
+
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
@@ -85,7 +108,7 @@ class EffectJournalTests(unittest.TestCase):
         )
 
     def observe_state(self) -> list[tuple[Any, ...]]:
-        with sqlite3.connect(self.path) as db:
+        with closing(sqlite3.connect(self.path)) as db, db:
             return db.execute(
                 "SELECT operation,digest,outcome,evidence FROM operations"
             ).fetchall()
@@ -235,7 +258,7 @@ class EffectJournalTests(unittest.TestCase):
         for fault, count, code in (("crash_before", 0, 17), ("crash_after", 1, 18)):
             with self.subTest(fault=fault):
                 self.journal.db.execute("DELETE FROM operations")
-                with sqlite3.connect(self.site.path) as db:
+                with closing(sqlite3.connect(self.site.path)) as db, db:
                     db.execute("DELETE FROM events")
                 child = self.spawn(fault)
                 stdout, stderr = child.communicate(timeout=15)
